@@ -63,6 +63,9 @@ export function PaymentReceiptDocument({ receipt }: { receipt: PaymentReceiptVie
     {effective?.voided && <p role="alert">This receipt has been voided and cannot be printed as a valid payment receipt.</p>}
     {!effective && <p role="alert">No effective receipt revision is recorded. Review this legacy record before printing.</p>}
     <div className="payment-receipt-print">
+      {(!effective || effective.voided) && (
+        <p className="receipt-invalid-banner" role="alert">NOT VALID AS PAYMENT RECEIPT / سند غير صالح</p>
+      )}
       <header className="payment-receipt-header">
         {receipt.issuerLogoDataUrl && (
           /* eslint-disable-next-line @next/next/no-img-element -- immutable historical data URL, not a Next optimized asset */
@@ -72,7 +75,10 @@ export function PaymentReceiptDocument({ receipt }: { receipt: PaymentReceiptVie
           <h2>PAYMENT RECEIPT</h2>
           <p lang="ar" dir="rtl">سند قبض</p>
         </div>
-        <p className="payment-receipt-id">Receipt ID: {receipt.id}</p>
+        <div className="payment-receipt-id">
+          <p><strong>Receipt No.: {invoiceNumber}</strong></p>
+          <p>Internal ID: {receipt.id}</p>
+        </div>
       </header>
 
       <section className="payment-receipt-parties">
