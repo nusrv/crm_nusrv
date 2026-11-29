@@ -805,6 +805,27 @@ tbody tr:last-child td {
 .personal-invoice-document .nusrv-totals div:last-child { border-top: 2px solid #263c43; }
 .personal-invoice-document .nusrv-footer { text-align: left; }
 
+/* Invoice-only page numbering. Reserve the same total bottom space as the
+   original 12 mm padding (4 mm document + 8 mm page margin). Receipt pages
+   keep their existing print rules. Chromium print support is verified at R6. */
+@media print {
+  @page invoice-sheet {
+    size: A4;
+    margin: 0 0 8mm;
+    @bottom-right {
+      content: "Page " counter(page) " / " counter(pages);
+      font-family: Arial, Tahoma, sans-serif;
+      font-size: 8pt;
+      padding-right: 12mm;
+    }
+  }
+  .nusrv-paper {
+    page: invoice-sheet;
+    min-height: 289mm;
+    padding-bottom: 4mm;
+  }
+}
+
 /* The receipt number is the official invoice number; invalid history is visibly marked even on browser print. */
 .receipt-invalid-banner { border: 2px solid #111; padding: 3mm; font-weight: 700; text-align: center; }
 .payment-receipt-id p { margin: 0 0 1mm; }
