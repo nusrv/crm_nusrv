@@ -255,8 +255,9 @@ function RenewalCaseBody({
   const invoices = detail.invoices ?? [];
   const approvedRenewal = detail.status === 'ACCEPTED' && detail.customerDecision === 'ACCEPTED' &&
     Boolean(detail.proposedPeriodStart && detail.proposedPeriodEnd && detail.proposedNextRenewalDate);
-  const hasOfficialRenewalInvoice = invoices.some((invoice) =>
+  const officialRenewalInvoice = invoices.find((invoice) =>
     invoice.renewalOfficialKey === detail.id && invoice.verifiedOfficial);
+  const hasOfficialRenewalInvoice = Boolean(officialRenewalInvoice);
 
   return (
     <div className="space-y-6">
@@ -424,6 +425,11 @@ function RenewalCaseBody({
         <section>
           <h4 className="font-medium">Actions</h4>
           <div className="mt-2 flex flex-wrap gap-2">
+            {officialRenewalInvoice ? (
+              <Link className="button-small" href={`/dashboard/invoices/${officialRenewalInvoice.id}#payment-collection`}>Payment Receipt</Link>
+            ) : (
+              <button className="button-small" type="button" disabled title="Record the verified official renewal invoice first.">Payment Receipt</button>
+            )}
             {activeHold ? (
               <button
                 className="button-small"
