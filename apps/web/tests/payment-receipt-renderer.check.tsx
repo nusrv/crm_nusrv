@@ -53,7 +53,9 @@ const render = (value: PaymentReceiptView) =>
 const corrected = render(receipt());
 assert(corrected.includes('PAYMENT RECEIPT'));
 assert(corrected.includes('سند قبض'));
-assert(corrected.includes('OFFICIAL-2026-001'));
+assert(corrected.includes('Receipt No.: OFFICIAL-2026-001'));
+assert(corrected.includes('Internal ID: receipt-01'));
+assert(!corrected.includes('receipt-invalid-banner'));
 assert(corrected.includes('NUSRV HISTORICAL'));
 assert(corrected.includes('Historic Buyer'));
 assert(corrected.includes('35.000 JOD'));
@@ -70,6 +72,10 @@ const voidedHtml = render(voided);
 assert(voidedHtml.includes('VOID — NOT VALID AS PAYMENT ACKNOWLEDGEMENT.'));
 assert(voidedHtml.includes('disabled=""'));
 assert(voidedHtml.includes('This receipt has been voided'));
+assert(voidedHtml.includes('NOT VALID AS PAYMENT RECEIPT'));
+const missing = render(receipt({ revisions: [] }));
+assert(missing.includes('receipt-invalid-banner'));
+assert(missing.includes('disabled=""'));
 
 const unsafe = receipt({
   snapshot: {
