@@ -100,7 +100,7 @@ function CollectionPanel({ invoiceId }: { invoiceId: string }) {
 
   const version = editing?.payment.receipt?.revisions[0];
   return (
-    <section className="panel payment-collection-panel">
+    <section id="payment-collection" className="panel payment-collection-panel">
       <div className="no-print"><h2>Payments and receipts</h2>
       <Notice message={error} /><Notice message={success} tone="success" /></div>
       {summary && <>
