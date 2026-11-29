@@ -415,7 +415,7 @@ export class InvoicesService {
     if (input.presentationVisibility) {
       const parsed = visibilitySchema.safeParse(input.presentationVisibility);
       if (!parsed.success) throw new BadRequestException('Invalid presentation visibility fields.');
-      presentation = { ...(presentation ?? snapshotPresentation({})), visibility: parsed.data };
+      presentation = { ...(presentation ?? snapshotPresentation({ issuerType: oldState.billingEntity.issuerType })), visibility: parsed.data };
       // Preserve the existing immutable logo reference; overrides cannot select another issuer/asset.
       presentation.logoAssetId = oldState.issuerLogoAssetId ?? null;
       if (!oldState.issuerPresentationSnapshot && oldState.issuerCodeSnapshot === 'NEW_SERVE_LOCAL')
