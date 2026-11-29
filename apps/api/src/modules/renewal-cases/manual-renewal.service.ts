@@ -50,6 +50,9 @@ export class ManualRenewalService {
     const purpose = row.clarificationPending ? 'CLARIFICATION' : 'REMINDER';
     requireSendEligibility(row, purpose);
     const sub = row.subscription;
+    if (sub.status !== 'ACTIVE' || sub.customer.status !== 'ACTIVE') {
+      throw new ConflictException('The subscription and customer must be active to prepare a renewal message.');
+    }
     const { options, defaultRecipient } = await renewalRecipients(this.prisma, this.emails, sub.customerId);
     const recipientName = defaultRecipient?.name || sub.customer.contactName || sub.customer.nameEn || sub.customer.nameAr || 'Customer';
     const reference = readableRenewalReference(id, row.dueDate);
@@ -143,6 +146,10 @@ export class ManualRenewalService {
         throw new ConflictException('This message is not eligible for an authorized resend.');
       const row = await tx.renewalCase.findUnique({ where: { id }, include: caseInclude });
       if (!row) throw new NotFoundException('Renewal case not found.');
+      if (row.subscription.status !== 'ACTIVE' || row.subscription.customer.status !== 'ACTIVE' ||
+          original.subscriptionId !== row.subscriptionId || original.customerId !== row.subscription.customerId) {
+        throw new ConflictException('The original message no longer matches an active customer and subscription for this case.');
+      }
       const purpose = original.purpose === 'CLARIFICATION' ? 'CLARIFICATION' : 'REMINDER';
       requireSendEligibility(row, purpose);
       if ((purpose === 'CLARIFICATION' || original.caseRevision !== null) && row.communicationRevision !== original.caseRevision)
