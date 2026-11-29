@@ -804,3 +804,7 @@ tbody tr:last-child td {
 .personal-invoice-document:has(.invoice-draft-banner) .nusrv-totals { margin-top: 10mm; margin-bottom: 12mm; }
 .personal-invoice-document .nusrv-totals div:last-child { border-top: 2px solid #263c43; }
 .personal-invoice-document .nusrv-footer { text-align: left; }
+
+/* The receipt number is the official invoice number; invalid history is visibly marked even on browser print. */
+.receipt-invalid-banner { border: 2px solid #111; padding: 3mm; font-weight: 700; text-align: center; }
+.payment-receipt-id p { margin: 0 0 1mm; }
