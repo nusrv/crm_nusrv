@@ -157,8 +157,9 @@ export class OperatorReplyOutboundService {
           recipient: currentRecipient,
           authorizedBy: row.actorId,
         }, row),
-        () => this.transport.send(
+        (attemptId) => this.transport.send(
           {
+            attemptId,
             messageId: row.emailMessage.externalMessageId ?? row.emailMessage.id,
             fromAddress: eligibility.mailConfiguration.fromAddress,
             fromName: eligibility.mailConfiguration.fromName,
