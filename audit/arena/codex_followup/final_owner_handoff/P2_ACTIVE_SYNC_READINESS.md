@@ -1,5 +1,7 @@
 # P2 Active Email Sync — source-level readiness and migration boundaries
 
+> **Current status 2026-12-01:** this is the preserved historical P2 engineering record. See [HANDOFF.md](../../../../HANDOFF.md) for the current authorized single-mailbox SmarterMail scope, latest source corrections and Plesk validation gate. Authenticated provider event/DSN proof is not implemented; existing mailbox reports remain review-only. Prior historical tests are not passes for the current HEAD. Do not resume privileged provider work or reopen the approved personal invoice design merely because older checkpoints mention them.
+
 Date: 2026-11-23
 Branch: `work/p1-chatgpt-recovery`
 Authority: `APPROVED_OWNER_REQUIREMENTS.md` (OD-12, CL-5/6), `FINAL_TECHNICAL_DESIGN.md`, `FINAL_IMPLEMENTATION_ROADMAP.md` and `IMPLEMENTATION_ACCEPTANCE_TESTS.md`.
