@@ -70,20 +70,26 @@ describe('SmtpMailTransport', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it.each([true, false])('requests attempt-scoped DSN only when mailbox review capture is enabled (%s)', async (enabled) => {
+  it.each([
+    [true, true, true],
+    [false, true, true],
+    [true, false, true],
+    [true, true, false],
+  ])('requests attempt-scoped DSN only with capture=%s, action queue=%s, mailbox identity=%s', async (captureEnabled, queueEnabled, sameMailbox) => {
     const sendMail = jest.fn(() => Promise.resolve({
       response: '250 queued', accepted: [message.toAddress],
     }));
-    const runtimeConfig = { get: jest.fn((key: string) => key === 'IMAP_MODE' ? 'real' : enabled ? 'true' : 'false') };
+    const runtimeConfig = { get: jest.fn((key: string) => key === 'IMAP_MODE' ? 'real' :
+      key === 'P2_ACTION_QUEUE_ENABLED' ? String(queueEnabled) : String(captureEnabled)) };
     const transport = new SmtpMailTransport({ decrypt: jest.fn() } as never, undefined, runtimeConfig as never);
     transport.transportFactory = fakeTransportFactory(sendMail, jest.fn());
     const attemptId = '12345678-1234-4123-8123-123456789abc';
     await expect(transport.send({ ...message, attemptId }, {
       smtpHost: 'smtp.example.test', smtpPort: 465, smtpSecure: true,
-      smtpUsername: message.fromAddress, smtpCredentialsCiphertext: null,
+      smtpUsername: sameMailbox ? message.fromAddress : 'other@example.test', smtpCredentialsCiphertext: null,
       imapUsername: message.fromAddress, imapSecure: true, inboundSyncEnabled: true,
     } as never)).resolves.toEqual({ source: 'smtp', responseCode: 250 });
-    if (enabled) {
+    if (captureEnabled && queueEnabled && sameMailbox) {
       expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
         messageId: message.messageId,
         dsn: { id: attemptId, return: 'headers', notify: ['success', 'failure', 'delay'], recipient: message.toAddress },
