@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { createTransport } from 'nodemailer';
 import { SecretEncryptionService } from '../../security/secret-encryption.service';
 import type { MailConfiguration } from '../../generated/prisma/client';
@@ -46,6 +47,7 @@ export class SmtpMailTransport implements MailTransport {
     // (`new SmtpMailTransport({ decrypt } as never)`) keeps compiling unchanged; those tests never
     // reach a MICROSOFT_OAUTH2 credential, so this default instance's real fetch is never invoked.
     private readonly oauthTokenProvider: MicrosoftOAuthTokenProvider = new MicrosoftOAuthTokenProvider(),
+    private readonly runtimeConfig: ConfigService = new ConfigService(),
   ) {}
 
   async send(message: PreparedOutboundMessage, config: MailConfiguration): Promise<MailAcceptance | undefined> {
@@ -63,7 +65,10 @@ export class SmtpMailTransport implements MailTransport {
         headers: message.headers,
         // Nodemailer negotiates DSN via EHLO and omits the extension when unsupported.
         // A request or a report is not proof of delivery. Never retry on missing DSN.
-        ...(message.attemptId && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(message.attemptId)
+        ...(this.runtimeConfig.get<string>('P2_DSN_REVIEW_CAPTURE_ENABLED') === 'true' &&
+          this.runtimeConfig.get<string>('IMAP_MODE') === 'real' && config.inboundSyncEnabled &&
+          config.imapSecure && message.fromAddress.toLowerCase() === config.imapUsername?.toLowerCase() &&
+          message.attemptId && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(message.attemptId)
           ? { dsn: { id: message.attemptId, return: 'headers' as const, notify: ['success', 'failure', 'delay'] as ('success' | 'failure' | 'delay')[], recipient: message.toAddress } }
           : {}),
       });
