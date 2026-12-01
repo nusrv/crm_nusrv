@@ -1,5 +1,7 @@
 # R5.1 final source closure audit — 2026-11-29
 
+> **2026-12-01 continuation:** this report preserves the targeted review as of November 29. The current [HANDOFF.md](../HANDOFF.md) and [roadmap](REMAINING_IMPLEMENTATION_ROADMAP.md) supersede the older OD-12 blocker. The owner chose single-mailbox SmarterMail, not administrative provider access. SMTP DSN request and review-queue gating are source implemented; reports are review-only, without automatic per-attempt correlation or authenticated delivery proof. The current HEAD remains untested. Partial-evidence sections below still require R6 acceptance; do not interpret this audit as full repository coverage.
+
 ## Authority and boundaries
 
 Review of the 29 sections of `docs/CURRENT_IMPLEMENTATION_SCOPE.md` and OD-1–OD-12 / CL-1–CL-7 in `audit/arena/codex_followup/final_owner_handoff/APPROVED_OWNER_REQUIREMENTS.md`, applying subsequent explicit owner approvals (personal layout approved; SmarterMail evidence adapter deferred to the end; execute tests/build on Plesk only). This is a targeted static source review of relevant paths, not exhaustive repository coverage, certification, or runtime verification. Historical audit matrices describe their original baselines; they are not overwritten.
