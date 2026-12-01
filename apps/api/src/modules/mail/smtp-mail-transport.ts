@@ -66,8 +66,10 @@ export class SmtpMailTransport implements MailTransport {
         // Nodemailer negotiates DSN via EHLO and omits the extension when unsupported.
         // A request or a report is not proof of delivery. Never retry on missing DSN.
         ...(this.runtimeConfig.get<string>('P2_DSN_REVIEW_CAPTURE_ENABLED') === 'true' &&
+          this.runtimeConfig.get<string>('P2_ACTION_QUEUE_ENABLED') === 'true' &&
           this.runtimeConfig.get<string>('IMAP_MODE') === 'real' && config.inboundSyncEnabled &&
           config.imapSecure && message.fromAddress.toLowerCase() === config.imapUsername?.toLowerCase() &&
+          message.fromAddress.toLowerCase() === config.smtpUsername.toLowerCase() &&
           message.attemptId && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(message.attemptId)
           ? { dsn: { id: message.attemptId, return: 'headers' as const, notify: ['success', 'failure', 'delay'] as ('success' | 'failure' | 'delay')[], recipient: message.toAddress } }
           : {}),
