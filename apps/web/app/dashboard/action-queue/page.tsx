@@ -25,7 +25,7 @@ type Result = { enabled: boolean; items: QueueItem[]; hasMore: boolean };
 export default function ActionQueuePage() {
   const { can } = useControlPanel();
   const admin = can('ADMIN');
-  const [lane, setLane] = useState<Lane>('FOLLOW_UP');
+  const [lane, setLane] = useState<Lane>('UNCERTAIN_COMMUNICATION');
   const [status, setStatus] = useState<'OPEN' | 'RESOLVED'>('OPEN');
   const [page, setPage] = useState(1);
   const [result, setResult] = useState<Result | null>(null);
@@ -87,10 +87,10 @@ export default function ActionQueuePage() {
           </select>}
           <button type="button" className="button-secondary" disabled={busy || selection !== null} onClick={() => void load()}>Refresh</button>
         </div>
-        {lane === 'REVIEW_ONLY' && <p className="muted mt-3">Untrusted evidence only. Review the original mailbox if necessary; these reports do not prove delivery or failure.</p>}
+        {lane === 'REVIEW_ONLY' && <p className="muted mt-3">Untrusted evidence only. The report sender is not the original recipient. Review the original mailbox and recorded attempt if necessary; these reports do not prove delivery or failure.</p>}
         {lane !== 'FOLLOW_UP' && lane !== 'REVIEW_ONLY' && <p className="muted mt-3">An uncertain attempt is not proof of delivery or failure. Review its original communication before using the separate warned manual resend workflow.</p>}
         <div className="table-wrap mt-4"><table className="data-table">
-          <thead><tr><th>Recipient / recorded identity</th><th>Evidence / status</th><th>Action</th></tr></thead>
+          <thead><tr><th>{lane === 'REVIEW_ONLY' ? 'Report sender / recorded identity' : 'Recipient / recorded identity'}</th><th>Evidence / status</th><th>Action</th></tr></thead>
           <tbody>{result?.items.map(item => <tr key={item.id}>
             <td><strong>{item.recipient}</strong><div className="muted text-xs">{item.mailConfiguration?.label ?? item.id}</div>
               {item.subject && <div>{item.subject}</div>}
