@@ -1,5 +1,7 @@
 # Owner approval gates
 
+> **2026-12-01 continuation:** the owner subsequently authorized implementation and approved the individual/personal layout; that historical gate is closed at source level, runtime print verification remains. SmarterMail is now a single-mailbox integration, without System Administrator credentials. Do not reopen these decisions or treat the historical planning-only text as a current implementation block. Other gates below (historical association, exceptional finance disposition, automatic case-state changes on bounce) remain separate and unapproved. See [current handoff](../../../../HANDOFF.md).
+
 The approved prospective workflow and its prerequisites can proceed independently after implementation authorization. The decisions below apply only to their affected slices.
 
 | Gate | Recommended choice and question for the owner | Affected slice |
