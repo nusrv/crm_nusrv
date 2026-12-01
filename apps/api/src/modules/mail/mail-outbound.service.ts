@@ -179,8 +179,9 @@ export class MailOutboundService {
           recipient: currentRecipient,
           authorizedBy: freshRow.manualApprovedBy,
         }, freshRow),
-        () => this.transport.send(
+        (attemptId) => this.transport.send(
           {
+            attemptId,
             messageId: materialized.messageIdHeader,
             fromAddress: materialized.mailConfiguration.fromAddress,
             fromName: materialized.mailConfiguration.fromName,
