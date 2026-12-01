@@ -74,14 +74,14 @@ type AttemptResult =
 /** Persist the attempt boundary first. Persistence failure after send leaves it quarantinable. */
 export async function dispatchSmtp(
   begin: () => Promise<string | null>,
-  send: () => Promise<MailAcceptance | void>,
+  send: (attemptId: string) => Promise<MailAcceptance | void>,
   record: (attemptId: string, result: AttemptResult) => Promise<boolean>,
 ): Promise<'conflict' | 'sent' | 'failed' | 'ownership_lost_after_send'> {
   const attemptId = await begin();
   if (!attemptId) return 'conflict';
   let result: AttemptResult;
   try {
-    const acceptance = await send();
+    const acceptance = await send(attemptId);
     result = acceptance
       ? { accepted: true, acceptance }
       : { accepted: false, error: undefined };
