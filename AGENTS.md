@@ -3,6 +3,8 @@
 
 These instructions apply to every implementation task in this repository.
 
+**Current-cycle precedence (2026-12-01):** Read [HANDOFF.md](HANDOFF.md), [CURRENT_IMPLEMENTATION_SCOPE.md](docs/CURRENT_IMPLEMENTATION_SCOPE.md), and the approved owner requirements before making changes. The original product contract/business rules/AI rules below are historical architecture context where inconsistent with the controlling current scope. No automatic customer reminders, operational AI, technical renewal/suspension/reactivation, real JoFotara submission or Telegram. ADMIN-only operations; human fulfillment requires a correctly associated official invoice, independent of payment. SmarterMail is a single mailbox (SMTP/IMAP, optional untrusted DSN review), not an administrative integration. No tests or builds outside Plesk in this cycle. Do not merge/deploy or mutate production without explicit authorization. Never infer completion from source changes.
+
 ## 1. Product contract
 
 Build a Customer Subscription Lifecycle Control Panel for managing:
