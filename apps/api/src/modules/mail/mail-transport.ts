@@ -10,6 +10,8 @@ import type { MailAcceptance } from './smtp-attempt-policy';
 export interface PreparedOutboundMessage {
   /** Stable Message-ID (angle-bracket wrapped, e.g. "<uuid@domain>"). Never regenerated on retry. */
   messageId: string;
+  /** Durable SMTP attempt ID; used as DSN envelope ID, not a delivery proof. */
+  attemptId?: string;
   fromAddress: string;
   fromName: string;
   toAddress: string;
