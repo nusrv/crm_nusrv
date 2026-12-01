@@ -1,5 +1,7 @@
 # Approved owner requirements
 
+> **Later owner decisions (2026-12-01):** implementation was authorized after this planning handoff. OD-11 individual/personal design was accepted and source implemented, with real print acceptance pending. OD-12 uses the designated sending/receiving SmarterMail mailbox only, with no system-admin credential/API. SMTP acceptance, Sent observation and review-only reports do not prove recipient delivery; the absence of independently authenticated evidence must remain explicit. Tests/build on Plesk only. See [current handoff](../../../../HANDOFF.md); preserve original requirements below for traceability.
+
 This handoff authorizes planning only. Requirements below follow the owner's latest decisions, earlier approved decisions, the frozen scope, verified code behavior, then earlier engineering proposals, in that order. The current owner prompt is the controlling source for all CL entries and the restated OD entries. Earlier option identifiers are retained for traceability to [Owner Decisions Approved](../../owner_reconciliation/OWNER_DECISIONS_APPROVED.md), its [traceability matrix](../../owner_reconciliation/OWNER_DECISION_TRACEABILITY_MATRIX.md), and the [frozen scope](../../../../docs/CURRENT_IMPLEMENTATION_SCOPE.md). See [Owner Approval Gates](OWNER_APPROVAL_GATES.md) for the remaining decisions.
 
 | Decision | Approved requirement | Superseding or refining clarification |
