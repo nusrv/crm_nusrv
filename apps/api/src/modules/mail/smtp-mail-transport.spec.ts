@@ -70,6 +70,29 @@ describe('SmtpMailTransport', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])('requests attempt-scoped DSN only when mailbox review capture is enabled (%s)', async (enabled) => {
+    const sendMail = jest.fn(() => Promise.resolve({
+      response: '250 queued', accepted: [message.toAddress],
+    }));
+    const runtimeConfig = { get: jest.fn((key: string) => key === 'IMAP_MODE' ? 'real' : enabled ? 'true' : 'false') };
+    const transport = new SmtpMailTransport({ decrypt: jest.fn() } as never, undefined, runtimeConfig as never);
+    transport.transportFactory = fakeTransportFactory(sendMail, jest.fn());
+    const attemptId = '12345678-1234-4123-8123-123456789abc';
+    await expect(transport.send({ ...message, attemptId }, {
+      smtpHost: 'smtp.example.test', smtpPort: 465, smtpSecure: true,
+      smtpUsername: message.fromAddress, smtpCredentialsCiphertext: null,
+      imapUsername: message.fromAddress, imapSecure: true, inboundSyncEnabled: true,
+    } as never)).resolves.toEqual({ source: 'smtp', responseCode: 250 });
+    if (enabled) {
+      expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+        messageId: message.messageId,
+        dsn: { id: attemptId, return: 'headers', notify: ['success', 'failure', 'delay'], recipient: message.toAddress },
+      }));
+    } else {
+      expect(sendMail).toHaveBeenCalledWith(expect.not.objectContaining({ dsn: expect.anything() }));
+    }
+  });
+
   it('never decrypts or sets auth when no credential ciphertext is configured', async () => {
     const sendMail = jest.fn(() => Promise.resolve({ messageId: 'ignored' }));
     const close = jest.fn();
