@@ -423,7 +423,7 @@ describe('ImapMailboxReader (adapter contract, mocked ImapFlow/mailparser bounda
     const { client } = fakeClient({ fetchMessages: [{ uid: 1, source: Buffer.from('garbage') }], uidValidity: 7n, uidNext: 200 });
     const reader = new ImapMailboxReader(fakeConfig() as never, fakeEncryption() as never);
     reader.clientFactory = () => client as never;
-    reader.messageParser = (() => Promise.reject(new Error('malformed MIME'))) as never;
+    reader.messageParser = () => Promise.reject(new Error('malformed MIME'));
 
     const result = await reader.fetchMessagesSince('INBOX', 7n, 0n, 10);
     const messages = expectOk(result);
