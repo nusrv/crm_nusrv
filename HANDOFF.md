@@ -1,5 +1,7 @@
 # NUSRV CRM — CURRENT HANDOFF / R6 start
 
+> **R6 live checkpoint — 2026-12-02 (supersedes the initial R6 start instructions below):** Owner pulled/deployed 33a391a to Plesk, chose the existing application path rather than an isolated checkout, and stated there is no running version. Owner-reported `npm ci` passed (1075 packages; audit reported 36 findings: 15 moderate, 15 high, 6 critical), `npm run db:generate` passed (Prisma 7.9.1), and `npm run typecheck` passed across API/web/shared at 33a391a. Lint failed in API with 5 strict unsafe-any errors confined to three specs; web/shared lint reported no errors. Source fixes c39195a, 635367b, 7424504 preserve assertions and strict rules. No tests/build have been executed by the assistant. Next: Pull/Deploy the latest branch revision to the existing Plesk directory, rerun typecheck and lint; then `npm exec --workspace=@cp/api -- prisma validate`. If npm exec is unavailable, add a workspace npm script rather than requiring SSH. The current fixed revision has NOT passed verification yet. No dependency or schema change; no need to repeat npm ci or Prisma generate for these spec-only/doc changes if deployment preserves installed/generated files. Audit findings still require review before production acceptance; do not run audit fix automatically. Before any DB mutation or start, independently confirm service state, DB target and recovery path. Do not run destructive tests against real data.
+
 **Updated:** 2026-12-01 (Asia/Amman)  
 **Repository:** nusrv/crm_nusrv  
 **Working branch:** work/p1-chatgpt-recovery  
