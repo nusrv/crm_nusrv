@@ -1,4 +1,4 @@
-import { IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min, ValidateIf } from 'class-validator';
+import { IsBoolean, IsEnum, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min, ValidateIf } from 'class-validator';
 import { IntegrationEnvironment } from '../../generated/prisma/enums';
 
 const SCOPE_PATTERN = /^GLOBAL$|^BILLING_ENTITY:[A-Za-z0-9-]+$/;
@@ -90,9 +90,6 @@ export class CreateMailSettingsDto {
   @IsBoolean()
   outboundSendEnabled = false;
 
-  @IsOptional()
-  @IsDateString()
-  outboundSendCutoverAt?: string;
 }
 
 export class UpdateMailSettingsDto {
@@ -195,9 +192,4 @@ export class UpdateMailSettingsDto {
   @IsBoolean()
   outboundSendEnabled?: boolean;
 
-  // Explicit null clears a configured cutover; omitted leaves it unchanged; a date string sets it.
-  @IsOptional()
-  @ValidateIf((dto: UpdateMailSettingsDto) => dto.outboundSendCutoverAt !== null)
-  @IsDateString()
-  outboundSendCutoverAt?: string | null;
 }
