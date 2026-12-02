@@ -266,6 +266,9 @@ export class ImapMailboxReader implements MailboxReader, SentMailboxReader {
       host: this.config.imapHost,
       port: this.config.imapPort,
       secure: this.config.imapSecure,
+      // The alternative to implicit TLS is mandatory STARTTLS, never cleartext.
+      ...(this.config.imapSecure ? {} : { doSTARTTLS: true }),
+      tls: { rejectUnauthorized: true },
       auth,
       logger: false,
       connectionTimeout: IMAP_CONNECTION_TIMEOUT_MS,
