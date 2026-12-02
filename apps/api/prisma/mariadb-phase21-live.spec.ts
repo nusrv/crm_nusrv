@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
-import mariadb, { type Connection } from 'mariadb';
+import mariadb, { type Connection, type ConnectionConfig } from 'mariadb';
 import { toMariaDbDriverUrl } from '../src/database/mariadb-url';
 import { PrismaClient } from '../src/generated/prisma/client';
 import {
@@ -20,7 +20,7 @@ const liveDescribe = databaseUrl ? describe : describe.skip;
 // snapshot this suite was frozen at, which predates several columns current code now relies on.
 const migrations = readAllMigrationsSql();
 
-function options(url: string): mariadb.ConnectionConfig {
+function options(url: string): ConnectionConfig {
   const parsed = new URL(url);
   const database = decodeURIComponent(parsed.pathname.slice(1));
   if (parsed.protocol !== 'mysql:' || !database.endsWith('_test')) {
