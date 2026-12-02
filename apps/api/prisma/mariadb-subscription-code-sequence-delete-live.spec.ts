@@ -1,5 +1,5 @@
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
-import mariadb, { type Connection } from 'mariadb';
+import mariadb, { type Connection, type ConnectionConfig } from 'mariadb';
 import { AuditService } from '../src/audit/audit.service';
 import { toMariaDbDriverUrl } from '../src/database/mariadb-url';
 import { BillingFrequency, SubscriptionStatus } from '../src/generated/prisma/enums';
@@ -27,7 +27,7 @@ const liveDescribe = databaseUrl ? describe : describe.skip;
 // this suite already needed every migration up to HEAD anyway.
 const migrations = readAllMigrationsSql();
 
-function connectionOptions(url: string): mariadb.ConnectionConfig {
+function connectionOptions(url: string): ConnectionConfig {
   const parsed = new URL(url);
   const database = decodeURIComponent(parsed.pathname.slice(1));
   if (parsed.protocol !== 'mysql:' || !database.endsWith('_test')) {
