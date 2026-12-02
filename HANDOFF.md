@@ -20,6 +20,8 @@ npm exec --offline -- node -e "const fs=require('node:fs'),files=[];function sca
 npm exec --offline -- node -e "const fs=require('node:fs'),path=require('node:path');const dirs=[...(process.env.PATH||'').split(path.delimiter).filter(Boolean),'/usr/bin','/usr/local/bin','/opt/google/chrome','/snap/bin'];const candidates=[process.env.P0_TEST_CHROME,...dirs.flatMap(d=>['google-chrome','google-chrome-stable','chromium','chromium-browser','chrome'].map(n=>path.join(d,n)))].filter(Boolean);const found=[...new Set(candidates)].filter(p=>{try{fs.accessSync(p,fs.constants.X_OK);return fs.statSync(p).isFile()}catch{return false}});console.log('Node.js: '+process.version);console.log(found.length?'Browser executables: '+found.join(', '):'CHROME_NOT_FOUND')"
 ```
 
+**R6 browser availability checkpoint — 2026-12-02:** Owner reported Node.js v22.23.5 (meets minimum 22.12), CHROME_NOT_FOUND in executable search. Browser automation remains NOT RUN; this is a missing test prerequisite, not an application runtime dependency. Assistant recommends not installing Chrome on Plesk solely for this test, proceeding with `npm run build`, and deferring manual browser session restoration/logout/refresh race checks and visual print acceptance to controlled operational validation. Manual checks do not constitute a pass of the automated Chrome integration suite; original release-script browser gate remains open unless separately run or explicitly waived by owner. No waiver yet. Next Plesk command: `npm run build`. Security audit, DB validation and operational gates remain pending; do not start mail or mutate DB yet. No source changes; no Pull/Deploy required.
+
 Current Plesk regression command (compact stdout, sanitized child environment):
 
 ```bash
