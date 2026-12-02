@@ -6,7 +6,7 @@ const messageId = '00000000-0000-4000-8000-000000000001';
 function harness(found = true) {
   const row = { id: 'case-1', status: 'HUMAN_REVIEW', clarificationPending: false, communicationRevision: 4 };
   const update = jest.fn(() => Promise.resolve(row));
-  const updateMany = jest.fn(() => Promise.resolve({ count: 1 }));
+  const updateMany = jest.fn<(args: { where: unknown; data: { reviewedAt: unknown; reviewedBy: unknown } }) => Promise<{ count: number }>>(() => Promise.resolve({ count: 1 }));
   const findFirst = jest.fn(() => Promise.resolve(found ? { id: messageId } : null));
   const tx = {
     $queryRaw: jest.fn(() => Promise.resolve([])),
@@ -23,10 +23,11 @@ describe('Human renewal reply review', () => {
     const { service, update, updateMany, record } = harness();
     await service.review('case-1', false, 'admin-1', { messageId, expectedRevision: 4 });
     expect(update).not.toHaveBeenCalled();
-    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: messageId, renewalCaseId: 'case-1', direction: 'INBOUND', reviewedAt: null },
-      data: { reviewedAt: expect.any(Date), reviewedBy: 'admin-1' },
-    }));
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    const [args] = updateMany.mock.calls[0]!;
+    expect(args.where).toEqual({ id: messageId, renewalCaseId: 'case-1', direction: 'INBOUND', reviewedAt: null });
+    expect(args.data.reviewedBy).toBe('admin-1');
+    expect(args.data.reviewedAt).toBeInstanceOf(Date);
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'renewal.case.kept_in_review' }), expect.anything());
   });
 
