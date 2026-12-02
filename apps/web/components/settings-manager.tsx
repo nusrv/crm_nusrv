@@ -1,10 +1,9 @@
 'use client';
 
-import { cutoverInputUtc, cutoverUpdate } from '../lib/mail-cutover';
 import { SMARTERMAIL_IMAP, SMARTERMAIL_SMTP, SMTP_STARTTLS, M365_IMAP, M365_SMTP, mailConnectionPresetValues, type MailConnectionPreset } from '../lib/mail-connection-presets';
 import { SentObservationControls } from './sent-observation-controls';
 
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { visibleSettingsGroups, canViewIntegrationSettings } from '../lib/workspace-navigation';
 import { apiRequest } from '../lib/api';
@@ -184,7 +183,31 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
   const [showLegacyAuth, setShowLegacyAuth] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const [testResults, setTestResults] = useState<Record<string, string>>({});
+  const [testResults, setTestResults] = useState<Record<string, { success: boolean; message: string; timestamp: string | null }>>({});
+  const [dirty, setDirty] = useState(false);
+  const [testing, setTesting] = useState<string | null>(null);
+  const operationLock = useRef(false);
+
+  function clearTestResults(id: string) {
+    setTestResults(prev => {
+      const next = { ...prev };
+      delete next[`${id}-imap`];
+      delete next[`${id}-smtp`];
+      return next;
+    });
+  }
+
+  function connectionResult(id: string, kind: 'imap' | 'smtp') {
+    const result = testResults[`${id}-${kind}`];
+    if (testing === `${id}-${kind}`) return 'Testing connection…';
+    if (!result) return 'Not tested this session';
+    return (result.success ? 'Connected' : 'Failed: ' + result.message) +
+      (result.timestamp ? ' · ' + new Date(result.timestamp).toLocaleString() : '');
+  }
+
+  function markDirty() {
+    setDirty(true);
+  }
 
   async function load() {
     setItems(await apiRequest<MailSettingsRow[]>('/settings/mail'));
@@ -195,6 +218,7 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
 
   function openCreate() {
     setEditing(null);
+    setDirty(true);
     setScopeType('GLOBAL');
     setAuthMode('BASIC');
     setShowLegacyAuth(false);
@@ -202,6 +226,7 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
   }
   function openEdit(item: MailSettingsRow) {
     setEditing(item);
+    setDirty(false);
     setScopeType(item.scope === 'GLOBAL' ? 'GLOBAL' : 'BILLING_ENTITY');
     setAuthMode(item.authMode ?? 'BASIC');
     setShowLegacyAuth(item.authMode === 'MICROSOFT_OAUTH2');
@@ -212,7 +237,9 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const value = (name: string) => String(form.get(name) ?? '').trim();
-    if (!saveState.begin()) return;
+    if (operationLock.current || !saveState.begin()) return;
+    operationLock.current = true;
+    if (editing) clearTestResults(editing.id);
     try {
       const scope = scopeType === 'GLOBAL' ? 'GLOBAL' : `BILLING_ENTITY:${value('billingEntityId')}`;
       const body: Record<string, unknown> = {
@@ -232,7 +259,6 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
         smtpPort: Number(value('smtpPort')),
         smtpSecure: form.get('smtpSecure') === 'on',
         outboundSendEnabled: form.get('outboundSendEnabled') === 'on',
-        outboundSendCutoverAt: cutoverUpdate(value('outboundSendCutoverAt'), editing?.outboundSendCutoverAt, Boolean(editing)),
       };
       if (authMode === 'BASIC') {
         if (value('password')) body.password = value('password');
@@ -248,6 +274,7 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
         body: JSON.stringify(body),
       });
       setEditing(saved);
+      setDirty(false);
       setAuthMode(saved.authMode ?? 'BASIC');
       saveState.markSaved();
       setError('');
@@ -256,17 +283,25 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Save failed.');
     } finally {
+      operationLock.current = false;
       saveState.finish();
     }
   }
 
   async function runTest(id: string, kind: 'imap' | 'smtp') {
+    if (operationLock.current || (formOpen && (!editing || editing.id !== id || dirty))) return;
+    operationLock.current = true;
+    const key = `${id}-${kind}`;
+    setTesting(key);
     try {
-      const result = await apiRequest<{ success: boolean; message: string }>(`/settings/mail/${id}/test-${kind}`, { method: 'POST' });
-      setTestResults((prev) => ({ ...prev, [`${id}-${kind}`]: result.success ? 'Connected' : `Failed: ${result.message}` }));
-      await load();
+      const result = await apiRequest<{ success: boolean; message: string; timestamp: string }>(`/settings/mail/${id}/test-${kind}`, { method: 'POST' });
+      setTestResults(prev => ({ ...prev, [key]: result }));
+      await load().catch(() => setError('Connection tested, but the list could not be refreshed.'));
     } catch (cause) {
-      setTestResults((prev) => ({ ...prev, [`${id}-${kind}`]: cause instanceof Error ? cause.message : 'Test failed.' }));
+      setTestResults(prev => ({ ...prev, [key]: { success: false, message: cause instanceof Error ? cause.message : 'Test failed.', timestamp: null } }));
+    } finally {
+      operationLock.current = false;
+      setTesting(null);
     }
   }
 
@@ -284,6 +319,7 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
     host.value = values.host;
     port.value = values.port;
     secure.value = values.secure;
+    markDirty();
   }
 
   return (
@@ -302,10 +338,10 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
         </div>
       )}
       {formOpen && (
-        <Modal maxWidth="42rem" closeDisabled={saveState.busy} onClose={() => setFormOpen(false)} title={editing ? `Edit ${editing.label}` : 'Create Mail Configuration'}>
+        <Modal maxWidth="42rem" closeDisabled={saveState.busy || testing !== null} onClose={() => setFormOpen(false)} title={editing ? `Edit ${editing.label}` : 'Create Mail Configuration'}>
           <Notice message={error} />
           <Notice message={message} tone="success" />
-          <form className="form-grid" id="mail-settings-form" key={`${editing?.id ?? 'new'}:${saveState.revision}`} onSubmit={(e) => void save(e)}>
+          <form className="form-grid" id="mail-settings-form" key={`${editing?.id ?? 'new'}:${saveState.revision}`} onChange={markDirty} onSubmit={(e) => void save(e)}>
             <h4 className="field-wide mt-2 text-sm font-semibold uppercase tracking-wide text-[var(--muted)]">General</h4>
             {!editing && (
               <label className="field">
@@ -422,6 +458,13 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
             >
               {authMode === 'MICROSOFT_OAUTH2' ? 'Use legacy Microsoft 365 defaults' : 'Use SmarterMail IMAP defaults (993 / TLS)'}
             </button>
+            <div className="field-wide space-y-1">
+              <button className="button-secondary" disabled={!editing || dirty || saveState.busy || testing !== null}
+                type="button" onClick={() => editing && void runTest(editing.id, 'imap')}>
+                Test IMAP Connection
+              </button>
+              <p className="muted text-sm" role="status">{!editing || dirty ? 'Save settings before testing.' : connectionResult(editing.id, 'imap')}</p>
+            </div>
             <label className="checkbox field-wide">
               <input defaultChecked={editing?.inboundSyncEnabled ?? false} name="inboundSyncEnabled" type="checkbox" /> Inbound sync enabled
             </label>
@@ -461,30 +504,36 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
                 </p>
               </>
             )}
+            <div className="field-wide space-y-1">
+              <button className="button-secondary" disabled={!editing || dirty || saveState.busy || testing !== null}
+                type="button" onClick={() => editing && void runTest(editing.id, 'smtp')}>
+                Test SMTP Connection
+              </button>
+              <p className="muted text-sm" role="status">{!editing || dirty ? 'Save settings before testing.' : connectionResult(editing.id, 'smtp')}</p>
+            </div>
             <label className="checkbox field-wide">
               <input defaultChecked={editing?.outboundSendEnabled ?? false} name="outboundSendEnabled" type="checkbox" /> Outbound sending
               enabled
             </label>
-            {editing?.outboundSendEnabled === false && (
+            <p className="field-wide text-sm text-amber-700">
+              Enabling outbound sending sets the activation time automatically. Renewal messages queued before activation
+              remain blocked for review. Existing human replies follow their separate send policy.
+              Keep sending disabled until connection tests and queue review are complete.
+            </p>
+            {editing?.outboundSendEnabled && !editing.outboundSendCutoverAt && (
               <p className="field-wide text-sm text-amber-700">
-                Enabling outbound sending will allow this mailbox to send real customer emails once a cutover date/time is also set. Confirm this
-                is intended before saving.
+                Renewal sending is not armed. Save with outbound sending off, then explicitly enable it when ready.
               </p>
             )}
-            <label className="field field-wide">
-              <span>Outbound send cutover (UTC; earlier queued reminders are not sent)</span>
-              <input
-                defaultValue={cutoverInputUtc(editing?.outboundSendCutoverAt)}
-                name="outboundSendCutoverAt"
-                type="datetime-local"
-              />
-            </label>
+            {editing?.outboundSendEnabled && editing.outboundSendCutoverAt && (
+              <p className="field-wide muted text-sm">Renewal sending activation: {new Date(editing.outboundSendCutoverAt).toLocaleString()}</p>
+            )}
 
             <div className="field-wide flex gap-3">
-              <button className="button-primary" disabled={saveState.busy} type="submit">
+              <button className="button-primary" disabled={saveState.busy || testing !== null} type="submit">
                 Save
               </button>
-              <button className="button-secondary" disabled={saveState.busy} onClick={() => setFormOpen(false)} type="button">
+              <button className="button-secondary" disabled={saveState.busy || testing !== null} onClick={() => setFormOpen(false)} type="button">
                 Cancel
               </button>
             </div>
@@ -516,12 +565,12 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
                 <td>
                   {item.imapHost}:{item.imapPort}
                   <br />
-                  <span className="muted">{testResults[`${item.id}-imap`] ?? 'Not tested this session'}</span>
+                  <span className="muted">{connectionResult(item.id, 'imap')}</span>
                 </td>
                 <td>
                   {item.smtpHost}:{item.smtpPort}
                   <br />
-                  <span className="muted">{testResults[`${item.id}-smtp`] ?? 'Not tested this session'}</span>
+                  <span className="muted">{connectionResult(item.id, 'smtp')}</span>
                 </td>
                 <td>{item.inboundSyncEnabled ? 'ON' : 'OFF'}</td>
                 <td>{item.outboundSendEnabled ? 'ON' : 'OFF'}</td>
@@ -531,10 +580,10 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
                       <button className="button-small" onClick={() => openEdit(item)} type="button">
                         Edit
                       </button>
-                      <button className="button-small" onClick={() => void runTest(item.id, 'imap')} type="button">
+                      <button className="button-small" disabled={testing !== null || formOpen} onClick={() => void runTest(item.id, 'imap')} type="button">
                         Test IMAP
                       </button>
-                      <button className="button-small" onClick={() => void runTest(item.id, 'smtp')} type="button">
+                      <button className="button-small" disabled={testing !== null || formOpen} onClick={() => void runTest(item.id, 'smtp')} type="button">
                         Test SMTP
                       </button>
                       <SentObservationControls mailboxId={item.id} />
