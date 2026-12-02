@@ -52,6 +52,8 @@ npm exec --offline -- node -e "const fs=require('node:fs'),p=require('node:path'
 
 **R6 post-security install checkpoint — 2026-12-02:** Owner reported `npm ci --include=dev --no-audit --no-fund` completed on Plesk (1078 packages added in 46s, no reported error). This is post-merge installation evidence, not independent verification of deployed SHA or a new security audit. Next `npm run db:generate` to regenerate Prisma Client against aligned 7.10.1 dependencies; no DB migration/seed/service start. Then Prisma validate, typecheck/lint, regression and standalone/renderer tests, fresh installed-tree audits and build. Prior tests predate dependency update; all remaining acceptance gates unchanged. Docs-only checkpoint, no Pull/Deploy required.
 
+**R6 post-security Prisma generation PASS — 2026-12-02:** Owner reported `npm run db:generate` successfully generated Prisma Client 7.10.1 into ./src/generated/prisma in 1.14s. This establishes generation compatibility, not runtime database connectivity. Next run `npm exec --offline --workspace=@cp/api -- prisma validate`, `npm run typecheck`, and `npm run lint` in Plesk, reporting results. No migrations, service restart, or customer mail. Full regression, standalone/renderer checks, installed-tree audits and build still require reruns after dependency changes. Docs-only checkpoint; no Pull/Deploy needed.
+
 Current Plesk regression command (compact stdout, sanitized child environment):
 
 ```bash
