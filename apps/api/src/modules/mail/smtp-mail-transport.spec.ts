@@ -76,7 +76,7 @@ describe('SmtpMailTransport', () => {
     [true, false, true],
     [true, true, false],
   ])('requests attempt-scoped DSN only with capture=%s, action queue=%s, mailbox identity=%s', async (captureEnabled, queueEnabled, sameMailbox) => {
-    const sendMail = jest.fn(() => Promise.resolve({
+    const sendMail = jest.fn<(options: unknown) => Promise<{ response: string; accepted: string[] }>>(() => Promise.resolve({
       response: '250 queued', accepted: [message.toAddress],
     }));
     const runtimeConfig = { get: jest.fn((key: string) => key === 'IMAP_MODE' ? 'real' :
@@ -95,7 +95,8 @@ describe('SmtpMailTransport', () => {
         dsn: { id: attemptId, return: 'headers', notify: ['success', 'failure', 'delay'], recipient: message.toAddress },
       }));
     } else {
-      expect(sendMail).toHaveBeenCalledWith(expect.not.objectContaining({ dsn: expect.anything() }));
+      expect(sendMail).toHaveBeenCalledTimes(1);
+      expect(sendMail.mock.calls[0]![0]).not.toHaveProperty('dsn');
     }
   });
 
