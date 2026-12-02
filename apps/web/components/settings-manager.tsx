@@ -173,6 +173,11 @@ export function SettingsManager() {
   );
 }
 
+// Presets are connection parameters, not a persisted provider identity. Never infer a
+// SmarterMail hostname from the email domain or overwrite a verified hostname.
+const SMARTERMAIL_IMAP = { port: 993, secure: true };
+const SMARTERMAIL_SMTP = { port: 465, secure: true };
+const SMTP_STARTTLS = { port: 587, secure: false };
 const M365_IMAP = { host: 'outlook.office365.com', port: 993, secure: true };
 const M365_SMTP = { host: 'smtp.office365.com', port: 587, secure: false };
 
@@ -183,6 +188,7 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
   const saveState = useModalSave();
   const [scopeType, setScopeType] = useState<'GLOBAL' | 'BILLING_ENTITY'>('GLOBAL');
   const [authMode, setAuthMode] = useState<'BASIC' | 'MICROSOFT_OAUTH2'>('BASIC');
+  const [showLegacyAuth, setShowLegacyAuth] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [testResults, setTestResults] = useState<Record<string, string>>({});
@@ -198,12 +204,14 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
     setEditing(null);
     setScopeType('GLOBAL');
     setAuthMode('BASIC');
+    setShowLegacyAuth(false);
     setMessage(''); setError(''); setFormOpen(true);
   }
   function openEdit(item: MailSettingsRow) {
     setEditing(item);
     setScopeType(item.scope === 'GLOBAL' ? 'GLOBAL' : 'BILLING_ENTITY');
     setAuthMode(item.authMode ?? 'BASIC');
+    setShowLegacyAuth(item.authMode === 'MICROSOFT_OAUTH2');
     setMessage(''); setError(''); setFormOpen(true);
   }
 
@@ -269,12 +277,18 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
     }
   }
 
-  function fillDefaults(formEl: HTMLFormElement | null, protocol: 'imap' | 'smtp') {
+  function fillDefaults(
+    formEl: HTMLFormElement | null,
+    protocol: 'imap' | 'smtp',
+    defaults: { host?: string; port: number; secure: boolean },
+  ) {
     if (!formEl) return;
-    const defaults = protocol === 'imap' ? M365_IMAP : M365_SMTP;
-    (formEl.elements.namedItem(`${protocol}Host`) as HTMLInputElement).value = defaults.host;
-    (formEl.elements.namedItem(`${protocol}Port`) as HTMLInputElement).value = String(defaults.port);
-    (formEl.elements.namedItem(`${protocol}Secure`) as HTMLInputElement).checked = defaults.secure;
+    const host = formEl.elements.namedItem(`${protocol}Host`);
+    const port = formEl.elements.namedItem(`${protocol}Port`);
+    const secure = formEl.elements.namedItem(`${protocol}Secure`);
+    if (defaults.host !== undefined && host instanceof HTMLInputElement) host.value = defaults.host;
+    if (port instanceof HTMLInputElement) port.value = String(defaults.port);
+    if (secure instanceof HTMLSelectElement) secure.value = defaults.secure ? 'on' : 'off';
   }
 
   return (
@@ -342,12 +356,26 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
 
             <h4 className="field-wide mt-2 text-sm font-semibold uppercase tracking-wide text-[var(--muted)]">Authentication</h4>
             <label className="field">
-              <span>Authentication type</span>
+              <span>Mail provider / authentication</span>
               <select onChange={(e) => setAuthMode(e.target.value as 'BASIC' | 'MICROSOFT_OAUTH2')} value={authMode}>
-                <option value="BASIC">Basic (username/password)</option>
-                <option value="MICROSOFT_OAUTH2">Microsoft 365 OAuth2</option>
+                <option value="BASIC">SmarterMail / standard SMTP &amp; IMAP (username/password)</option>
+                {(showLegacyAuth || authMode === 'MICROSOFT_OAUTH2') && (
+                  <option value="MICROSOFT_OAUTH2">Legacy — Microsoft 365 OAuth2</option>
+                )}
               </select>
             </label>
+            {!showLegacyAuth && authMode === 'BASIC' && (
+              <button className="button-secondary field" type="button" onClick={() => setShowLegacyAuth(true)}>
+                Show legacy authentication options
+              </button>
+            )}
+            {authMode === 'BASIC' && (
+              <p className="field-wide muted text-sm">
+                Use the full mailbox address and its password for both SMTP and IMAP. Enter the actual mail server hostname
+                supplied by your hosting provider. For the single-mailbox integration, leave From Address blank or use the same mailbox.
+                No server administrator credentials are needed.
+              </p>
+            )}
             {editing && <p className="field text-sm text-[var(--muted)]">Current: {editing.credentialsConfigured ? 'Configured' : 'Not configured'}</p>}
             {authMode === 'BASIC' ? (
               <label className="field field-wide">
@@ -379,21 +407,25 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
             <h4 className="field-wide mt-2 text-sm font-semibold uppercase tracking-wide text-[var(--muted)]">IMAP (inbound)</h4>
             <label className="field">
               <span>Host</span>
-              <input defaultValue={editing?.imapHost ?? ''} name="imapHost" required />
+              <input defaultValue={editing?.imapHost ?? ''} name="imapHost" placeholder="Mail server hostname" required />
             </label>
             <label className="field">
               <span>Port</span>
-              <input defaultValue={editing?.imapPort ?? 993} name="imapPort" required type="number" />
+              <input defaultValue={editing?.imapPort ?? SMARTERMAIL_IMAP.port} min={1} max={65535} name="imapPort" required type="number" />
             </label>
-            <label className="checkbox field">
-              <input defaultChecked={editing?.imapSecure ?? true} name="imapSecure" type="checkbox" /> Secure (TLS)
+            <label className="field">
+              <span>Encryption</span>
+              <select defaultValue={(editing?.imapSecure ?? SMARTERMAIL_IMAP.secure) ? 'on' : 'off'} name="imapSecure">
+                <option value="on">SSL/TLS (implicit, typically 993)</option>
+                <option value="off">STARTTLS required (typically 143)</option>
+              </select>
             </label>
             <button
               className="button-secondary field"
-              onClick={(e) => fillDefaults(e.currentTarget.closest('form'), 'imap')}
+              onClick={(e) => fillDefaults(e.currentTarget.closest('form'), 'imap', authMode === 'MICROSOFT_OAUTH2' ? M365_IMAP : SMARTERMAIL_IMAP)}
               type="button"
             >
-              Use Microsoft 365 defaults
+              {authMode === 'MICROSOFT_OAUTH2' ? 'Use legacy Microsoft 365 defaults' : 'Use SmarterMail IMAP defaults (993 / TLS)'}
             </button>
             <label className="checkbox field-wide">
               <input defaultChecked={editing?.inboundSyncEnabled ?? false} name="inboundSyncEnabled" type="checkbox" /> Inbound sync enabled
@@ -402,22 +434,38 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
             <h4 className="field-wide mt-2 text-sm font-semibold uppercase tracking-wide text-[var(--muted)]">SMTP (outbound)</h4>
             <label className="field">
               <span>Host</span>
-              <input defaultValue={editing?.smtpHost ?? ''} name="smtpHost" required />
+              <input defaultValue={editing?.smtpHost ?? ''} name="smtpHost" placeholder="Mail server hostname" required />
             </label>
             <label className="field">
               <span>Port</span>
-              <input defaultValue={editing?.smtpPort ?? 587} name="smtpPort" required type="number" />
+              <input defaultValue={editing?.smtpPort ?? SMARTERMAIL_SMTP.port} min={1} max={65535} name="smtpPort" required type="number" />
             </label>
-            <label className="checkbox field">
-              <input defaultChecked={editing?.smtpSecure ?? true} name="smtpSecure" type="checkbox" /> Secure (implicit TLS)
+            <label className="field">
+              <span>Encryption</span>
+              <select defaultValue={(editing?.smtpSecure ?? SMARTERMAIL_SMTP.secure) ? 'on' : 'off'} name="smtpSecure">
+                <option value="on">SSL/TLS (implicit, typically 465)</option>
+                <option value="off">STARTTLS required (typically 587)</option>
+              </select>
             </label>
             <button
               className="button-secondary field"
-              onClick={(e) => fillDefaults(e.currentTarget.closest('form'), 'smtp')}
+              onClick={(e) => fillDefaults(e.currentTarget.closest('form'), 'smtp', authMode === 'MICROSOFT_OAUTH2' ? M365_SMTP : SMARTERMAIL_SMTP)}
               type="button"
             >
-              Use Microsoft 365 defaults
+              {authMode === 'MICROSOFT_OAUTH2' ? 'Use legacy Microsoft 365 defaults' : 'Use SmarterMail SMTP defaults (465 / TLS)'}
             </button>
+            {authMode === 'BASIC' && (
+              <>
+                <button className="button-secondary field" type="button"
+                  onClick={(e) => fillDefaults(e.currentTarget.closest('form'), 'smtp', SMTP_STARTTLS)}>
+                  Use SMTP 587 / STARTTLS
+                </button>
+                <p className="field-wide muted text-sm">
+                  SmarterMail presets change only the port and encryption, not the hostname or sending/sync switches.
+                  Keep inbound sync and outbound sending off until the connection tests and controlled rollout are complete.
+                </p>
+              </>
+            )}
             <label className="checkbox field-wide">
               <input defaultChecked={editing?.outboundSendEnabled ?? false} name="outboundSendEnabled" type="checkbox" /> Outbound sending
               enabled
