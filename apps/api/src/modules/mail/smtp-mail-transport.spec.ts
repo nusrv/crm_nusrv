@@ -52,6 +52,8 @@ describe('SmtpMailTransport', () => {
         host: 'smtp.example.test',
         port: 587,
         secure: true,
+        requireTLS: false,
+        tls: { rejectUnauthorized: true },
         auth: { user: 'renewals', pass: 'super-secret' },
         connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
         greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
@@ -119,7 +121,12 @@ describe('SmtpMailTransport', () => {
     await expect(transport.send(message, config as never)).resolves.toBeUndefined();
 
     expect(decrypt).not.toHaveBeenCalled();
-    expect(createTransport).toHaveBeenCalledWith(expect.objectContaining({ auth: undefined }));
+    expect(createTransport).toHaveBeenCalledWith(expect.objectContaining({
+      auth: undefined,
+      secure: false,
+      requireTLS: true,
+      tls: { rejectUnauthorized: true },
+    }));
   });
 
   it('still closes the transporter when sendMail rejects', async () => {
