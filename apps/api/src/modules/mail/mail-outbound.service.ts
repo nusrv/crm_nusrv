@@ -290,6 +290,13 @@ export class MailOutboundService {
       return { kind: 'defer', reason: `mail_configuration_unusable:${configResolution.reason}` };
     }
     const mailConfiguration = configResolution.config;
+    // A reached activation time is necessary but not sufficient. Never replay a
+    // reminder/notification queued before this mailbox was activated. Keep the
+    // row and attempt history for operator review; do not cancel or resend it here.
+    const activation = mailConfiguration.outboundSendCutoverAt;
+    if (activation && (row.queuedAt < activation || row.createdAt < activation)) {
+      return { kind: 'defer', reason: 'queued_before_mailbox_activation_review_required' };
+    }
 
     if (row.audience === ReminderAudience.INTERNAL) {
       const holdPolicy = aggregateEffectiveHolds(row.renewalCase.holds, now);
