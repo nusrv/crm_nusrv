@@ -227,6 +227,8 @@ describe('ImapMailboxReader (adapter contract, mocked ImapFlow/mailparser bounda
       host: 'mail.acme.test',
       port: 1993,
       secure: false,
+      doSTARTTLS: true,
+      tls: { rejectUnauthorized: true },
       auth: { user: 'acme@example.test', pass: REAL_PASSWORD },
       connectionTimeout: IMAP_CONNECTION_TIMEOUT_MS,
       greetingTimeout: IMAP_GREETING_TIMEOUT_MS,
