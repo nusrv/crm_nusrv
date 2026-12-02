@@ -73,7 +73,7 @@ function matches(row: Row, where: Record<string, unknown>): boolean {
     const current = item[key];
     if (value instanceof Date) return current instanceof Date && +current === +value;
     if (key === 'renewalCase' && value && typeof value === 'object' && current && typeof current === 'object') {
-      return Object.entries(value).every(([field, condition]) => {
+      return Object.entries(value as Record<string, unknown>).every(([field, condition]) => {
         const actual = (current as Record<string, unknown>)[field];
         if (condition && typeof condition === 'object' && 'in' in condition && Array.isArray(condition.in)) return condition.in.includes(actual);
         return actual === condition;
