@@ -506,7 +506,7 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
       expect(acceptedByCurrentToken.count).toBe(1);
     });
 
-    it('Phase 3.1 §2A/§2B correction — a historical row (created long ago) is still claimable; only the per-mailbox DB outboundSendCutoverAt (already reached in this fixture) gates eligibility, never a global createdAt/env cutover at claim time', async () => {
+    it('R6 — preserves a historical row from before mailbox activation without transmitting it', async () => {
       const { customer, subscription, renewalCase } = await createFixtureCase();
       const outbox = await createQueuedOutbox({
         customerId: customer.id,
@@ -516,15 +516,17 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
       });
       await prisma.communicationOutbox.update({
         where: { id: outbox.id },
-        data: { createdAt: new Date('2019-01-01T00:00:00.000Z') },
+        data: { createdAt: new Date('2019-01-01T00:00:00.000Z'), queuedAt: new Date('2019-01-01T00:00:00.000Z') },
       });
       const service = buildOutboundService(new MockMailTransport());
 
       const outcome = await service.processOne(outbox.id);
 
-      expect(outcome).toBe('sent');
+      expect(outcome).toBe('deferred');
       const updated = await prisma.communicationOutbox.findUniqueOrThrow({ where: { id: outbox.id } });
-      expect(updated.status).toBe(CommunicationOutboxStatus.DELIVERED);
+      expect(updated.status).toBe(CommunicationOutboxStatus.QUEUED);
+      expect(updated.lastError).toBe('queued_before_mailbox_activation_review_required');
+      expect(updated.attempts).toBe(0);
     });
   });
 
