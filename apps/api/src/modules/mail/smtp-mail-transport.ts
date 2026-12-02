@@ -104,6 +104,9 @@ export class SmtpMailTransport implements MailTransport {
       host: config.smtpHost,
       port: config.smtpPort,
       secure: config.smtpSecure,
+      // Explicit STARTTLS when not using implicit TLS; never authenticate over cleartext.
+      requireTLS: !config.smtpSecure,
+      tls: { rejectUnauthorized: true },
       auth,
       connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
       greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
