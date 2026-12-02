@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
-import mariadb, { type Connection } from 'mariadb';
+import mariadb, { type Connection, type ConnectionConfig } from 'mariadb';
 import { PrismaClient } from '../src/generated/prisma/client';
 import {
   ActorType,
@@ -25,7 +25,7 @@ const liveDescribe = databaseUrl ? describe : describe.skip;
 // silently testing a schema shape current code no longer matches (see read-all-migrations.ts).
 const migration = readAllMigrationsSql();
 
-function connectionOptions(url: string): mariadb.ConnectionConfig {
+function connectionOptions(url: string): ConnectionConfig {
   const parsed = new URL(url);
   const database = decodeURIComponent(parsed.pathname.slice(1));
   if (parsed.protocol !== 'mysql:' || !database.endsWith('_test')) {
