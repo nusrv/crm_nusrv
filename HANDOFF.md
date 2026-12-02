@@ -8,6 +8,12 @@
 
 **R6 renderer checkpoint — 2026-12-02:** Owner reported both static renderer checks PASS on Plesk: payment receipt rendering (effective revision, legal snapshot, void guard, escaping) and shared invoice renderer (7 cases: NUSRV/Future/individual/no-logo/hidden-fields/legal-fields/historical snapshot). These are static markup assertions, not actual browser/print acceptance. Next enumerate standalone *.test.mjs under apps/api and apps/web, excluding dependencies/build/generated output; inspect paths before executing with the sanitized test environment. Browser, build, dependency audit, database validation, operational acceptance and SmarterMail remain pending. No source changes in this checkpoint; no Pull/Deploy needed.
 
+**R6 standalone contract discovery — 2026-12-02:** Owner listed 28 *.test.mjs files (23 API, 5 Web). Inspected test-source imports and potentially mutating/network operations in all 28; migration tests read SQL, MariaDB integration plan uses fake spawn, DSN stores/transactions use fixture contracts. No live DB execution identified in these test sources; not a complete transitive dependency audit. Next run all 28 from repository root with a sanitized child environment, using the following Plesk Node.js command. Report TAP summary and any failed assertions. Browser/live DB acceptance remains separate. No source changes; no Pull/Deploy required.
+
+```bash
+npm exec --offline -- node -e "const fs=require('node:fs'),files=[];function scan(p){for(const d of fs.readdirSync(p,{withFileTypes:true})){const f=p+'/'+d.name;if(d.isDirectory()&&!['node_modules','.next','dist','generated','coverage','.git'].includes(d.name))scan(f);else if(d.isFile()&&d.name.endsWith('.test.mjs'))files.push(f)}}scan('apps/api');scan('apps/web');if(files.length!==28)throw Error('Unexpected test file count: '+files.length);const r=require('node:child_process').spawnSync(process.execPath,['--import','tsx','--test',...files.sort()],{env:{PATH:process.env.PATH,HOME:process.env.HOME,TZ:'Asia/Amman',CI:'true',NODE_ENV:'test',DATABASE_URL:'mysql://example:example@127.0.0.1:1/unconnected_ci',REDIS_URL:'redis://127.0.0.1:1',SMTP_MODE:'mock',IMAP_MODE:'mock',AI_PROVIDER:'mock',FAWTARA_MODE:'mock',PLESK_MODE:'mock',SMARTERMAIL_MODE:'mock'},stdio:'inherit'});if(r.error)console.log(r.error.message);process.exitCode=r.status??1"
+```
+
 Current Plesk regression command (compact stdout, sanitized child environment):
 
 ```bash
