@@ -13,6 +13,7 @@ const mailConfigurationA = {
   enabled: true,
   environment: 'SANDBOX',
   billingEntityId: null,
+  outboundSendCutoverAt: new Date(NOW.getTime() - 120_000),
 };
 
 const mailConfigurationB = {
@@ -22,6 +23,7 @@ const mailConfigurationB = {
   enabled: true,
   environment: 'SANDBOX',
   billingEntityId: 'be-override',
+  outboundSendCutoverAt: new Date(NOW.getTime() - 120_000),
 };
 
 function baseRow(overrides: Record<string, unknown> = {}) {
@@ -44,6 +46,8 @@ function baseRow(overrides: Record<string, unknown> = {}) {
     attempts: 0,
     smtpRetrySafe: false,
     scheduledAt: new Date(NOW.getTime() - 60_000),
+    queuedAt: new Date(NOW.getTime() - 60_000),
+    createdAt: new Date(NOW.getTime() - 60_000),
     nextAttemptAt: null as Date | null,
     manualApprovedBy: 'admin-1' as string | null,
     auditEvent: { actorId: 'admin-1', eventKey: 'renewal.reminder.human_send' },
@@ -367,6 +371,26 @@ describe('MailOutboundService.processOne — gating', () => {
 });
 
 describe('MailOutboundService.processOne — business eligibility', () => {
+  it.each(['queuedAt', 'createdAt'])('preserves a pre-activation row (%s) for review without sending', async field => {
+    const row = baseRow({ [field]: new Date(NOW.getTime() - 180_000) });
+    const { service, transport, getPersistedRow } = buildHarness({ row });
+    expect(await service.processOne('outbox-1')).toBe('deferred');
+    expect(transport.send).not.toHaveBeenCalled();
+    expect(getPersistedRow()).toMatchObject({
+      status: 'QUEUED', attempts: 0, lastError: 'queued_before_mailbox_activation_review_required',
+    });
+  });
+
+  it('allows an otherwise eligible row queued at the activation boundary', async () => {
+    const row = baseRow({
+      queuedAt: mailConfigurationA.outboundSendCutoverAt,
+      createdAt: mailConfigurationA.outboundSendCutoverAt,
+    });
+    const { service, transport } = buildHarness({ row });
+    expect(await service.processOne('outbox-1')).toBe('sent');
+    expect(transport.send).toHaveBeenCalledTimes(1);
+  });
+
   it('cancels (never sends) when the customer has become INACTIVE', async () => {
     const row = baseRow({ customer: { id: 'customer-1', status: 'INACTIVE', billingEntityId: 'be-1' } });
     const { service, prisma, audit, transport } = buildHarness({ row });
