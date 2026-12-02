@@ -1,6 +1,7 @@
 'use client';
 
 import { cutoverInputUtc, cutoverUpdate } from '../lib/mail-cutover';
+import { SMARTERMAIL_IMAP, SMARTERMAIL_SMTP, SMTP_STARTTLS, M365_IMAP, M365_SMTP, mailConnectionPresetValues, type MailConnectionPreset } from '../lib/mail-connection-presets';
 import { SentObservationControls } from './sent-observation-controls';
 
 import { Fragment, useEffect, useState } from 'react';
@@ -173,14 +174,6 @@ export function SettingsManager() {
   );
 }
 
-// Presets are connection parameters, not a persisted provider identity. Never infer a
-// SmarterMail hostname from the email domain or overwrite a verified hostname.
-const SMARTERMAIL_IMAP = { port: 993, secure: true };
-const SMARTERMAIL_SMTP = { port: 465, secure: true };
-const SMTP_STARTTLS = { port: 587, secure: false };
-const M365_IMAP = { host: 'outlook.office365.com', port: 993, secure: true };
-const M365_SMTP = { host: 'smtp.office365.com', port: 587, secure: false };
-
 function MailSettingsSection({ canManage }: { canManage: boolean }) {
   const [items, setItems] = useState<MailSettingsRow[]>([]);
   const [editing, setEditing] = useState<MailSettingsRow | null>(null);
@@ -280,15 +273,17 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
   function fillDefaults(
     formEl: HTMLFormElement | null,
     protocol: 'imap' | 'smtp',
-    defaults: { host?: string; port: number; secure: boolean },
+    defaults: MailConnectionPreset,
   ) {
     if (!formEl) return;
     const host = formEl.elements.namedItem(`${protocol}Host`);
     const port = formEl.elements.namedItem(`${protocol}Port`);
     const secure = formEl.elements.namedItem(`${protocol}Secure`);
-    if (defaults.host !== undefined && host instanceof HTMLInputElement) host.value = defaults.host;
-    if (port instanceof HTMLInputElement) port.value = String(defaults.port);
-    if (secure instanceof HTMLSelectElement) secure.value = defaults.secure ? 'on' : 'off';
+    if (!(host instanceof HTMLInputElement) || !(port instanceof HTMLInputElement) || !(secure instanceof HTMLSelectElement)) return;
+    const values = mailConnectionPresetValues(host.value, defaults);
+    host.value = values.host;
+    port.value = values.port;
+    secure.value = values.secure;
   }
 
   return (
