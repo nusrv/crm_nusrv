@@ -78,5 +78,9 @@ Source findings:
 
 Diagnostic evidence required to establish root cause (reference only, not instructions to owner): current API effective status, actual worker runtime flag/service and queue heartbeat, row attempts/lastError/nextAttemptAt, resolved mailbox and queued/created vs activation timestamps, elapsed time and fresh status. No runtime access/commands/tests, no changes to flags, no resends, no fix/deployment. Owner leads operational tests; assistant records observations only.
 
+### BUG-004 follow-up — owner-supplied maintenance flags, 2026-12-03
+
+Owner supplied MAIL_WORKERS_PAUSED=true, P2_ACTION_QUEUE_ENABLED=false, P2_DSN_REVIEW_CAPTURE_ENABLED=false, P2_SENT_OBSERVATION_ENABLED=false. The mail-worker source explicitly short-circuits outbound and inbound processing while maintenance is true. This confirms a blocking configuration if loaded by the active worker, rather than evidence of an SMTP connectivity defect. The three P2 flags do not gate ordinary SMTP dispatch, though DSN capture/action queue and Sent observation capabilities are disabled. Current worker's loaded environment and individual queued row remain unverified; do not close BUG-004 until operational outcome confirmed by owner. Preserve UX-004. Changing maintenance to false and restarting affected processes would release eligible processing; do not do so blindly before checking old outbox/operator-reply backlog, as operator replies bypass renewal activation watermark. No runtime changes made by assistant. Owner directs testing.
+
 ## Update format
 Append stable IDs with date, observed vs expected, reproduction, source evidence, severity, status, proposed remedy, acceptance tests and commit/result when closed. Never erase unresolved observations or conflate source implementation with live pass.
