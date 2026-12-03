@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
-import mariadb, { type Connection } from 'mariadb';
+import mariadb, { type Connection, type ConnectionConfig } from 'mariadb';
 import { toMariaDbDriverUrl } from '../src/database/mariadb-url';
 import { AuditService } from '../src/audit/audit.service';
 import { BusinessTimeService } from '../src/time/business-time.service';
@@ -37,7 +37,7 @@ const databaseUrl = process.env.MARIADB_TEST_DATABASE_URL;
 const liveDescribe = databaseUrl ? describe : describe.skip;
 const migrations = readAllMigrationsSql();
 
-function options(url: string): mariadb.ConnectionConfig {
+function options(url: string): ConnectionConfig {
   const parsed = new URL(url);
   const database = decodeURIComponent(parsed.pathname.slice(1));
   if (parsed.protocol !== 'mysql:' || !database.endsWith('_test')) {
@@ -144,15 +144,16 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
       data: { code: `S3B-ST-${randomUUID()}`, name: 'Slice B Hosting' },
     });
     serviceTypeId = serviceType.id;
-  }, 30_000);
+  }, 120_000);
 
   afterAll(async () => {
-    await prisma?.$disconnect();
-    if (connection) {
-      await reset(connection);
-      await connection.end();
+    try {
+      await prisma?.$disconnect();
+      if (connection) await reset(connection);
+    } finally {
+      if (connection) await connection.end();
     }
-  }, 30_000);
+  }, 120_000);
 
   async function createFixtureCase() {
     const customer = await prisma.customer.create({
@@ -505,7 +506,7 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
       expect(acceptedByCurrentToken.count).toBe(1);
     });
 
-    it('Phase 3.1 §2A/§2B correction — a historical row (created long ago) is still claimable; only the per-mailbox DB outboundSendCutoverAt (already reached in this fixture) gates eligibility, never a global createdAt/env cutover at claim time', async () => {
+    it('R6 — preserves a historical row from before mailbox activation without transmitting it', async () => {
       const { customer, subscription, renewalCase } = await createFixtureCase();
       const outbox = await createQueuedOutbox({
         customerId: customer.id,
@@ -515,15 +516,17 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
       });
       await prisma.communicationOutbox.update({
         where: { id: outbox.id },
-        data: { createdAt: new Date('2019-01-01T00:00:00.000Z') },
+        data: { createdAt: new Date('2019-01-01T00:00:00.000Z'), queuedAt: new Date('2019-01-01T00:00:00.000Z') },
       });
       const service = buildOutboundService(new MockMailTransport());
 
       const outcome = await service.processOne(outbox.id);
 
-      expect(outcome).toBe('sent');
+      expect(outcome).toBe('deferred');
       const updated = await prisma.communicationOutbox.findUniqueOrThrow({ where: { id: outbox.id } });
-      expect(updated.status).toBe(CommunicationOutboxStatus.DELIVERED);
+      expect(updated.status).toBe(CommunicationOutboxStatus.QUEUED);
+      expect(updated.lastError).toBe('queued_before_mailbox_activation_review_required');
+      expect(updated.attempts).toBe(0);
     });
   });
 

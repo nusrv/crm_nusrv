@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { jest } from '@jest/globals';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
-import mariadb, { type Connection } from 'mariadb';
+import mariadb, { type Connection, type ConnectionConfig } from 'mariadb';
 import { toMariaDbDriverUrl } from '../src/database/mariadb-url';
 import { AuditService } from '../src/audit/audit.service';
 import { PrismaClient } from '../src/generated/prisma/client';
@@ -45,7 +45,7 @@ const databaseUrl = process.env.MARIADB_TEST_DATABASE_URL;
 const liveDescribe = databaseUrl ? describe : describe.skip;
 const migrations = readAllMigrationsSql();
 
-function options(url: string): mariadb.ConnectionConfig {
+function options(url: string): ConnectionConfig {
   const parsed = new URL(url);
   const database = decodeURIComponent(parsed.pathname.slice(1));
   if (parsed.protocol !== 'mysql:' || !database.endsWith('_test')) {
@@ -147,15 +147,16 @@ liveDescribe('Phase 3 Slice D MariaDB AI classification integration', () => {
       },
     });
     reviewerId = reviewer.id;
-  }, 30_000);
+  }, 120_000);
 
   afterAll(async () => {
-    await prisma?.$disconnect();
-    if (connection) {
-      await reset(connection);
-      await connection.end();
+    try {
+      await prisma?.$disconnect();
+      if (connection) await reset(connection);
+    } finally {
+      if (connection) await connection.end();
     }
-  }, 30_000);
+  }, 120_000);
 
   beforeEach(async () => {
     const mailConfiguration = await prisma.mailConfiguration.create({

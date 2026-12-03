@@ -65,8 +65,15 @@ describe('Phase 4A invoice foundation contracts', () => {
     expect(subscriptionModal).toContain("editing?.status === 'ACTIVE'");
     expect(subscriptionModal).toContain('Create Invoice');
     expect(detail).toContain('Validate / Preflight');
-    expect(detail).toContain('Mark Ready for JoFotara');
-    expect(detail).toContain('Record manual JoFotara result');
+    // R5.1: readiness is for manual recording, not live JoFotara submission.
+    expect(detail).toContain('Ready to Record Official Invoice');
+    expect(detail).toContain('/mark-ready');
+    expect(detail).toContain('Real API submission is disabled.');
+    expect(detail).not.toContain('Mark Ready for JoFotara');
+    // P1 owner policy requires an explicit, separately labeled officialization
+    // action — recording draft data or marking READY must not be mistaken for it.
+    expect(detail).toContain('Officialize Invoice');
+    expect(detail).toContain('/officialize');
     expect(detail).toContain('Print / Save PDF');
   });
 });

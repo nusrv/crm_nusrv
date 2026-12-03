@@ -185,6 +185,74 @@ describe('MailSettingsService — secret handling', () => {
   });
 });
 
+describe('MailSettingsService — server-owned outbound activation', () => {
+  it('sets an activation watermark on creation only when both sending switches are enabled', async () => {
+    for (const enabled of [true, false]) {
+      const { service, getCreateArgs } = harness();
+      const before = Date.now();
+      await service.create({
+        scope: 'GLOBAL', label: 'Global', environment: 'SANDBOX',
+        enabled, mailboxAddress: 'renewals@example.test', fromName: 'Renewals',
+        authMode: 'BASIC', password: 'test-password',
+        imapHost: 'imap.example.test', imapPort: 993, imapSecure: true,
+        inboundSyncEnabled: false, smtpHost: 'smtp.example.test', smtpPort: 465,
+        smtpSecure: true, outboundSendEnabled: true,
+      } as never, { actorId: 'actor-1' });
+      const watermark = getCreateArgs()?.outboundSendCutoverAt;
+      if (enabled) {
+        expect(watermark).toBeInstanceOf(Date);
+        expect((watermark as Date).getTime()).toBeGreaterThanOrEqual(before);
+        expect((watermark as Date).getTime()).toBeLessThanOrEqual(Date.now());
+      } else {
+        expect(watermark).toBeNull();
+      }
+    }
+  });
+
+  it('sets a new boundary when the general mailbox switch is re-enabled', async () => {
+    const { service, getUpdateArgs } = harness({ existing: baseRow({
+      enabled: false, outboundSendEnabled: true,
+    }) });
+    const before = Date.now();
+    await service.update('config-1', { enabled: true }, { actorId: 'actor-1' });
+    const watermark = getUpdateArgs()?.outboundSendCutoverAt;
+    expect(watermark).toBeInstanceOf(Date);
+    expect((watermark as Date).getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  it('sets the watermark on an explicit disabled-to-enabled transition', async () => {
+    const { service, getUpdateArgs } = harness({ existing: baseRow() });
+    const before = Date.now();
+    await service.update('config-1', { outboundSendEnabled: true }, { actorId: 'actor-1' });
+    const watermark = getUpdateArgs()?.outboundSendCutoverAt;
+    expect(watermark).toBeInstanceOf(Date);
+    expect((watermark as Date).getTime()).toBeGreaterThanOrEqual(before);
+    expect((watermark as Date).getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('does not move an existing activation on ordinary edits', async () => {
+    const { service, getUpdateArgs } = harness({ existing: baseRow({
+      outboundSendEnabled: true, outboundSendCutoverAt: new Date('2026-01-01T00:00:00Z'),
+    }) });
+    await service.update('config-1', { label: 'Renamed', outboundSendEnabled: true }, { actorId: 'actor-1' });
+    expect(getUpdateArgs()?.outboundSendCutoverAt).toBeUndefined();
+  });
+
+  it('does not silently arm an already-enabled legacy mailbox with a null watermark', async () => {
+    const { service, getUpdateArgs } = harness({ existing: baseRow({ outboundSendEnabled: true }) });
+    await service.update('config-1', { outboundSendEnabled: true }, { actorId: 'actor-1' });
+    expect(getUpdateArgs()?.outboundSendCutoverAt).toBeUndefined();
+  });
+
+  it('clears the activation when sending is explicitly disabled', async () => {
+    const { service, getUpdateArgs } = harness({ existing: baseRow({
+      outboundSendEnabled: true, outboundSendCutoverAt: new Date('2026-01-01T00:00:00Z'),
+    }) });
+    await service.update('config-1', { outboundSendEnabled: false }, { actorId: 'actor-1' });
+    expect(getUpdateArgs()).toMatchObject({ outboundSendEnabled: false, outboundSendCutoverAt: null });
+  });
+});
+
 describe('MailSettingsService — connection tests cause no production mutation', () => {
   it('testImap() only reads mailbox metadata and records health — never touches EmailMessage/cursor state', async () => {
     const getMailboxState = jest.fn(() => Promise.resolve({ uidValidity: 1n, uidNext: 1n }));

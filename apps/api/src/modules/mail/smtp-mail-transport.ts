@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { createTransport } from 'nodemailer';
 import { SecretEncryptionService } from '../../security/secret-encryption.service';
 import type { MailConfiguration } from '../../generated/prisma/client';
@@ -11,6 +12,7 @@ import {
 } from './mail-timing.constants';
 import type { MailTransport, PreparedOutboundMessage } from './mail-transport';
 import type { SmtpCredentials } from './smtp-credentials';
+import { SmtpNotStartedError, smtpAcceptance, type MailAcceptance } from './smtp-attempt-policy';
 
 /**
  * Real SMTP delivery via nodemailer (the one dependency added for Slice B — see package.json).
@@ -45,12 +47,15 @@ export class SmtpMailTransport implements MailTransport {
     // (`new SmtpMailTransport({ decrypt } as never)`) keeps compiling unchanged; those tests never
     // reach a MICROSOFT_OAUTH2 credential, so this default instance's real fetch is never invoked.
     private readonly oauthTokenProvider: MicrosoftOAuthTokenProvider = new MicrosoftOAuthTokenProvider(),
+    private readonly runtimeConfig: ConfigService = new ConfigService(),
   ) {}
 
-  async send(message: PreparedOutboundMessage, config: MailConfiguration): Promise<void> {
-    const transporter = await this.buildTransporter(config);
+  async send(message: PreparedOutboundMessage, config: MailConfiguration): Promise<MailAcceptance | undefined> {
+    const transporter = await this.buildTransporter(config).catch(() => {
+      throw new SmtpNotStartedError('SMTP transport initialization failed.');
+    });
     try {
-      await transporter.sendMail({
+      const sent = await transporter.sendMail({
         messageId: message.messageId,
         from: { name: message.fromName, address: message.fromAddress },
         to: message.toAddress,
@@ -58,7 +63,18 @@ export class SmtpMailTransport implements MailTransport {
         text: message.text,
         html: message.html,
         headers: message.headers,
+        // Nodemailer negotiates DSN via EHLO and omits the extension when unsupported.
+        // A request or a report is not proof of delivery. Never retry on missing DSN.
+        ...(this.runtimeConfig.get<string>('P2_DSN_REVIEW_CAPTURE_ENABLED') === 'true' &&
+          this.runtimeConfig.get<string>('P2_ACTION_QUEUE_ENABLED') === 'true' &&
+          this.runtimeConfig.get<string>('IMAP_MODE') === 'real' && config.inboundSyncEnabled &&
+          config.imapSecure && message.fromAddress.toLowerCase() === config.imapUsername?.toLowerCase() &&
+          message.fromAddress.toLowerCase() === config.smtpUsername.toLowerCase() &&
+          message.attemptId && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(message.attemptId)
+          ? { dsn: { id: message.attemptId, return: 'headers' as const, notify: ['success', 'failure', 'delay'] as ('success' | 'failure' | 'delay')[], recipient: message.toAddress } }
+          : {}),
       });
+      return smtpAcceptance(sent, message.toAddress);
     } finally {
       transporter.close();
     }
@@ -88,6 +104,9 @@ export class SmtpMailTransport implements MailTransport {
       host: config.smtpHost,
       port: config.smtpPort,
       secure: config.smtpSecure,
+      // Explicit STARTTLS when not using implicit TLS; never authenticate over cleartext.
+      requireTLS: !config.smtpSecure,
+      tls: { rejectUnauthorized: true },
       auth,
       connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
       greetingTimeout: SMTP_GREETING_TIMEOUT_MS,

@@ -7,6 +7,7 @@ import {
   STALE_PROCESSING_LEASE_MS,
 } from './mail-timing.constants';
 import { SmtpMailTransport } from './smtp-mail-transport';
+import { SmtpNotStartedError } from './smtp-attempt-policy';
 
 const message = {
   messageId: '<abc@example.test>',
@@ -24,7 +25,9 @@ function fakeTransportFactory(sendMail: jest.Mock, close: jest.Mock) {
 
 describe('SmtpMailTransport', () => {
   it('decrypts credentials lazily and passes the explicit Message-ID through unchanged', async () => {
-    const sendMail = jest.fn(() => Promise.resolve({ messageId: 'ignored' }));
+    const sendMail = jest.fn(() => Promise.resolve({
+      messageId: 'ignored', response: '250 queued server-fragment', accepted: ['customer@example.test'],
+    }));
     const close = jest.fn();
     const createTransport = fakeTransportFactory(sendMail, close);
     const decrypt = jest.fn(() => ({ password: 'super-secret' }));
@@ -39,7 +42,9 @@ describe('SmtpMailTransport', () => {
       smtpCredentialsCiphertext: 'v1.iv.tag.ciphertext',
     };
 
-    await transport.send(message, config as never);
+    await expect(transport.send(message, config as never)).resolves.toEqual({
+      source: 'smtp', responseCode: 250,
+    });
 
     expect(decrypt).toHaveBeenCalledWith('v1.iv.tag.ciphertext');
     expect(createTransport).toHaveBeenCalledWith(
@@ -47,6 +52,8 @@ describe('SmtpMailTransport', () => {
         host: 'smtp.example.test',
         port: 587,
         secure: true,
+        requireTLS: false,
+        tls: { rejectUnauthorized: true },
         auth: { user: 'renewals', pass: 'super-secret' },
         connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
         greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
@@ -65,6 +72,36 @@ describe('SmtpMailTransport', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [true, true, true],
+    [false, true, true],
+    [true, false, true],
+    [true, true, false],
+  ])('requests attempt-scoped DSN only with capture=%s, action queue=%s, mailbox identity=%s', async (captureEnabled, queueEnabled, sameMailbox) => {
+    const sendMail = jest.fn<(options: unknown) => Promise<{ response: string; accepted: string[] }>>(() => Promise.resolve({
+      response: '250 queued', accepted: [message.toAddress],
+    }));
+    const runtimeConfig = { get: jest.fn((key: string) => key === 'IMAP_MODE' ? 'real' :
+      key === 'P2_ACTION_QUEUE_ENABLED' ? String(queueEnabled) : String(captureEnabled)) };
+    const transport = new SmtpMailTransport({ decrypt: jest.fn() } as never, undefined, runtimeConfig as never);
+    transport.transportFactory = fakeTransportFactory(sendMail, jest.fn());
+    const attemptId = '12345678-1234-4123-8123-123456789abc';
+    await expect(transport.send({ ...message, attemptId }, {
+      smtpHost: 'smtp.example.test', smtpPort: 465, smtpSecure: true,
+      smtpUsername: sameMailbox ? message.fromAddress : 'other@example.test', smtpCredentialsCiphertext: null,
+      imapUsername: message.fromAddress, imapSecure: true, inboundSyncEnabled: true,
+    } as never)).resolves.toEqual({ source: 'smtp', responseCode: 250 });
+    if (captureEnabled && queueEnabled && sameMailbox) {
+      expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+        messageId: message.messageId,
+        dsn: { id: attemptId, return: 'headers', notify: ['success', 'failure', 'delay'], recipient: message.toAddress },
+      }));
+    } else {
+      expect(sendMail).toHaveBeenCalledTimes(1);
+      expect(sendMail.mock.calls[0]![0]).not.toHaveProperty('dsn');
+    }
+  });
+
   it('never decrypts or sets auth when no credential ciphertext is configured', async () => {
     const sendMail = jest.fn(() => Promise.resolve({ messageId: 'ignored' }));
     const close = jest.fn();
@@ -81,10 +118,15 @@ describe('SmtpMailTransport', () => {
       smtpCredentialsCiphertext: null,
     };
 
-    await transport.send(message, config as never);
+    await expect(transport.send(message, config as never)).resolves.toBeUndefined();
 
     expect(decrypt).not.toHaveBeenCalled();
-    expect(createTransport).toHaveBeenCalledWith(expect.objectContaining({ auth: undefined }));
+    expect(createTransport).toHaveBeenCalledWith(expect.objectContaining({
+      auth: undefined,
+      secure: false,
+      requireTLS: true,
+      tls: { rejectUnauthorized: true },
+    }));
   });
 
   it('still closes the transporter when sendMail rejects', async () => {
@@ -203,7 +245,7 @@ describe('SmtpMailTransport', () => {
       expect(createTransport).toHaveBeenCalledWith(expect.objectContaining({ auth: { user: 'renewals', pass: 'super-secret' } }));
     });
 
-    it('propagates a token-provider failure without ever sending mail', async () => {
+    it('returns a safe pre-SMTP outcome for token-provider failure without entering mail transport', async () => {
       const sendMail = jest.fn();
       const close = jest.fn();
       const createTransport = fakeTransportFactory(sendMail, close);
@@ -222,7 +264,7 @@ describe('SmtpMailTransport', () => {
           smtpUsername: 'renewals@example.onmicrosoft.com',
           smtpCredentialsCiphertext: 'v1.iv.tag.ciphertext',
         } as never),
-      ).rejects.toThrow('status 401');
+      ).rejects.toThrow(SmtpNotStartedError);
       expect(createTransport).not.toHaveBeenCalled();
       expect(sendMail).not.toHaveBeenCalled();
     });

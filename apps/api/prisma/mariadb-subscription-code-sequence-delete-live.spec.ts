@@ -1,5 +1,5 @@
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
-import mariadb, { type Connection } from 'mariadb';
+import mariadb, { type Connection, type ConnectionConfig } from 'mariadb';
 import { AuditService } from '../src/audit/audit.service';
 import { toMariaDbDriverUrl } from '../src/database/mariadb-url';
 import { BillingFrequency, SubscriptionStatus } from '../src/generated/prisma/enums';
@@ -27,7 +27,7 @@ const liveDescribe = databaseUrl ? describe : describe.skip;
 // this suite already needed every migration up to HEAD anyway.
 const migrations = readAllMigrationsSql();
 
-function connectionOptions(url: string): mariadb.ConnectionConfig {
+function connectionOptions(url: string): ConnectionConfig {
   const parsed = new URL(url);
   const database = decodeURIComponent(parsed.pathname.slice(1));
   if (parsed.protocol !== 'mysql:' || !database.endsWith('_test')) {
@@ -80,15 +80,16 @@ liveDescribe('SubscriptionCodeSequence FK referential action against real pre-ex
     await prisma.serviceType.create({
       data: { id: 'svc-hosting', code: 'HOSTING', name: 'Hosting' },
     });
-  }, 30_000);
+  }, 120_000);
 
   afterAll(async () => {
-    await prisma?.$disconnect();
-    if (setupConnection) {
-      await resetDatabase(setupConnection);
-      await setupConnection.end();
+    try {
+      await prisma?.$disconnect();
+      if (setupConnection) await resetDatabase(setupConnection);
+    } finally {
+      if (setupConnection) await setupConnection.end();
     }
-  }, 30_000);
+  }, 120_000);
 
   async function createCustomer(customerCode: string) {
     return prisma.customer.create({

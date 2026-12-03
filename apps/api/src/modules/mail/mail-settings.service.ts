@@ -118,7 +118,7 @@ export class MailSettingsService {
       imapCredentialsCiphertext: ciphertext,
       inboundSyncEnabled: dto.inboundSyncEnabled,
       outboundSendEnabled: dto.outboundSendEnabled,
-      outboundSendCutoverAt: dto.outboundSendCutoverAt ? new Date(dto.outboundSendCutoverAt) : null,
+      outboundSendCutoverAt: dto.enabled && dto.outboundSendEnabled ? new Date() : null,
       fromAddress,
       fromName: dto.fromName,
     };
@@ -171,6 +171,16 @@ export class MailSettingsService {
       }
     }
 
+    // Server-owned activation watermark. An ordinary edit must never silently arm an
+    // existing ON mailbox with a missing watermark, or move an established boundary.
+    // Disabling either switch clears it; explicitly re-enabling sets a fresh boundary.
+    const wasActive = existing.enabled && existing.outboundSendEnabled;
+    const nextActive = (dto.enabled ?? existing.enabled) &&
+      (dto.outboundSendEnabled ?? existing.outboundSendEnabled);
+    const activationWatermark = !nextActive
+      ? null
+      : !wasActive ? new Date() : undefined;
+
     const data: Prisma.MailConfigurationUncheckedUpdateInput = {
       label: dto.label,
       environment: dto.environment,
@@ -185,8 +195,7 @@ export class MailSettingsService {
       imapUsername: dto.mailboxAddress,
       inboundSyncEnabled: dto.inboundSyncEnabled,
       outboundSendEnabled: dto.outboundSendEnabled,
-      outboundSendCutoverAt:
-        dto.outboundSendCutoverAt === undefined ? undefined : dto.outboundSendCutoverAt === null ? null : new Date(dto.outboundSendCutoverAt),
+      outboundSendCutoverAt: activationWatermark,
       fromAddress: dto.fromAddress,
       fromName: dto.fromName,
       ...ciphertextUpdate,
@@ -194,7 +203,15 @@ export class MailSettingsService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const record = await tx.mailConfiguration.update({ where: { id }, data });
+        const record = await tx.mailConfiguration.update({
+          where: {
+            id,
+            enabled: existing.enabled,
+            outboundSendEnabled: existing.outboundSendEnabled,
+            outboundSendCutoverAt: existing.outboundSendCutoverAt,
+          },
+          data,
+        });
         const safe = this.serialize(record);
         await this.audit.record(
           {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
-import mariadb, { type Connection } from 'mariadb';
+import mariadb, { type Connection, type ConnectionConfig } from 'mariadb';
 import { toMariaDbDriverUrl } from '../src/database/mariadb-url';
 import { PrismaClient } from '../src/generated/prisma/client';
 import {
@@ -20,7 +20,7 @@ const liveDescribe = databaseUrl ? describe : describe.skip;
 // snapshot this suite was frozen at, which predates several columns current code now relies on.
 const migrations = readAllMigrationsSql();
 
-function options(url: string): mariadb.ConnectionConfig {
+function options(url: string): ConnectionConfig {
   const parsed = new URL(url);
   const database = decodeURIComponent(parsed.pathname.slice(1));
   if (parsed.protocol !== 'mysql:' || !database.endsWith('_test')) {
@@ -56,14 +56,15 @@ liveDescribe('Phase 2.1 MariaDB operational data integration', () => {
     await reset(connection);
     await connection.query(migrations);
     prisma = new PrismaClient({ adapter: new PrismaMariaDb(toMariaDbDriverUrl(url)) });
-  }, 30_000);
+  }, 120_000);
   afterAll(async () => {
-    await prisma?.$disconnect();
-    if (connection) {
-      await reset(connection);
-      await connection.end();
+    try {
+      await prisma?.$disconnect();
+      if (connection) await reset(connection);
+    } finally {
+      if (connection) await connection.end();
     }
-  }, 30_000);
+  }, 120_000);
 
   it('persists catalog JSON/Decimal, UUID identities, contacts, identifiers, and historical snapshots', async () => {
     const billingEntity = await prisma.billingEntity.create({
