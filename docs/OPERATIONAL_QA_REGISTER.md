@@ -7,6 +7,8 @@
 ## Working policy
 Owner requested continued real operational testing and a cumulative defect/improvement register, with fixes batched later rather than interrupting every scenario. Do not implement the items below merely because listed; distinguish confirmed source behavior, observed symptom, proposed improvement and unverified hypothesis. No production customer traffic. All existing CRM operational data are test/obsolete data per owner; final clean start after tests, retaining settings. No deletion now. Update this register and HANDOFF.md as new results arrive.
 
+**Owner clarification — 2026-12-03 (governs all operational QA):** The owner alone conducts and directs operational testing. The assistant receives owner-reported observations, records them and compares each against the directly related code and approved scope, identifying only additional defects or risks directly connected to that observation. Distinguish owner-observed symptoms, source-confirmed behavior and unverified hypotheses. Do not initiate or assign tests, request screenshots/IDs/results as a routine next step, direct configuration changes, run commands, expand into independent audits, or implement fixes unless explicitly requested. Existing QA scenarios below are reference material only, not instructions to the owner or assistant to execute now. Keep cumulative register and HANDOFF updated for each substantive owner observation; batch fixes later. Await the owner's next observation. This clarification supersedes prior assistant-authored next-action instructions without closing existing open items.
+
 ## Open register
 
 | ID | Classification | Priority | Status | Summary |
