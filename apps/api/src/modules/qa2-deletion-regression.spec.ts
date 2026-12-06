@@ -1,0 +1,229 @@
+import { jest } from '@jest/globals';
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { REQUIRED_ROLES_KEY } from '../identity/auth.constants';
+import { TechnicalConnectionsController } from './technical-connections/technical-connections.controller';
+import { TechnicalConnectionsService } from './technical-connections/technical-connections.service';
+import { SubscriptionConnectionsController } from './subscription-connections/subscription-connections.controller';
+import { SubscriptionConnectionsService } from './subscription-connections/subscription-connections.service';
+import { ServicePackagesController } from './service-packages/service-packages.controller';
+import { ServicePackagesService } from './service-packages/service-packages.service';
+import { ServiceTypesController } from './service-types/service-types.controller';
+import { ServiceTypesService } from './service-types/service-types.service';
+import { CurrenciesController } from './currencies/currencies.controller';
+import { CurrenciesService } from './currencies/currencies.service';
+import { CustomerChannelsController } from './customers/customer-channels.controller';
+import { CustomerChannelsService } from './customers/customer-channels.service';
+import { CustomersController } from './customers/customers.controller';
+import { CustomersService } from './customers/customers.service';
+import { BillingEntitiesController } from './billing-entities/billing-entities.controller';
+import { BillingEntitiesService } from './billing-entities/billing-entities.service';
+import { JoFotaraConnectionsController } from './invoices/jofotara-connections.controller';
+import { JoFotaraConnectionsService } from './invoices/jofotara-connections.service';
+import { MailSettingsController } from './mail/mail-settings.controller';
+import { MailSettingsService } from './mail/mail-settings.service';
+
+const actor = { actorId: 'admin' };
+const result = (count = 1) => jest.fn(() => Promise.resolve({ count }));
+const query = <T>(value: T) => jest.fn(() => Promise.resolve(value));
+function harness<T>(tx: T) {
+  const audit = { record: jest.fn() };
+  const prisma = { $transaction: (fn: (client: T) => unknown) => fn(tx) };
+  return { audit, prisma };
+}
+
+describe('QA2 expanded ADMIN local deletion', () => {
+  it('limits all newly added deletion routes to ADMIN', () => {
+    for (const handler of [
+      TechnicalConnectionsController.prototype.remove,
+      SubscriptionConnectionsController.prototype.remove,
+      ServicePackagesController.prototype.remove,
+      ServiceTypesController.prototype.remove,
+      CurrenciesController.prototype.remove,
+      CustomerChannelsController.prototype.removeEmail,
+      CustomerChannelsController.prototype.removePhone,
+      CustomersController.prototype.deleteContact,
+      BillingEntitiesController.prototype.remove,
+      JoFotaraConnectionsController.prototype.remove,
+      MailSettingsController.prototype.remove,
+    ]) {
+      expect(Reflect.getMetadata(REQUIRED_ROLES_KEY, handler)).toEqual(['ADMIN']);
+    }
+  });
+
+  it('deletes a local technical connection and its mappings without touching a subscription', async () => {
+    const tx = {
+      technicalConnection: { findUnique: query({ id: 'c', code: 'C', type: 'MANUAL' }), delete: result() },
+      subscriptionConnection: { deleteMany: result(2) },
+    };
+    const { audit, prisma } = harness(tx);
+    const service = new TechnicalConnectionsService(prisma as never, {} as never, audit as never);
+    await expect(service.remove('c', actor)).resolves.toEqual({ id: 'c', deleted: true });
+    expect(tx.subscriptionConnection.deleteMany).toHaveBeenCalledWith({ where: { technicalConnectionId: 'c' } });
+    expect(tx.technicalConnection.delete).toHaveBeenCalledWith({ where: { id: 'c' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'technical_connection.deleted', metadata: { mappingsDeleted: 2 } }), tx);
+  });
+
+  it('deletes only the selected subscription mapping', async () => {
+    const tx = { subscriptionConnection: { findUnique: query({ id: 'm', subscriptionId: 's', technicalConnectionId: 'c' }), delete: result() } };
+    const { audit, prisma } = harness(tx);
+    const service = new SubscriptionConnectionsService(prisma as never, audit as never);
+    await expect(service.remove('m', actor)).resolves.toEqual({ id: 'm', deleted: true });
+    expect(tx.subscriptionConnection.delete).toHaveBeenCalledWith({ where: { id: 'm' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'subscription_connection.deleted' }), tx);
+  });
+
+  it('does not delete or audit an unknown mapping', async () => {
+    const tx = { subscriptionConnection: { findUnique: query(null), delete: result() } };
+    const { audit, prisma } = harness(tx);
+    const service = new SubscriptionConnectionsService(prisma as never, audit as never);
+    await expect(service.remove('missing', actor)).rejects.toBeInstanceOf(NotFoundException);
+    expect(tx.subscriptionConnection.delete).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('detaches packages from subscriptions, preserving existing name snapshots and prices', async () => {
+    const tx = {
+      servicePackage: { findUnique: query({ id: 'p', name: 'Package' }), delete: result() },
+      subscription: { updateMany: result(2) },
+      servicePackageTerm: { deleteMany: result(3) },
+    };
+    const { audit, prisma } = harness(tx);
+    const service = new ServicePackagesService(prisma as never, audit as never);
+    await expect(service.remove('p', actor)).resolves.toEqual({ id: 'p', deleted: true });
+    expect(tx.subscription.updateMany).toHaveBeenNthCalledWith(1, { where: { servicePackageId: 'p', packageNameSnapshot: null }, data: { packageNameSnapshot: 'Package' } });
+    expect(tx.subscription.updateMany).toHaveBeenNthCalledWith(2, { where: { servicePackageId: 'p' }, data: { servicePackageId: null } });
+    expect(tx.servicePackageTerm.deleteMany).toHaveBeenCalledWith({ where: { servicePackageId: 'p' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'service_package.deleted' }), tx);
+  });
+
+  it('preserves required service-type relationships instead of silently deleting subscriptions', async () => {
+    const tx = {
+      serviceType: { findUnique: query({ id: 't' }), delete: result() },
+      subscription: { count: query(1) }, servicePackage: { count: query(0) },
+    };
+    const { audit, prisma } = harness(tx);
+    const service = new ServiceTypesService(prisma as never, audit as never);
+    await expect(service.remove('t', actor)).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.serviceType.delete).not.toHaveBeenCalled();
+  });
+
+  it('deletes an unreferenced service type', async () => {
+    const tx = {
+      serviceType: { findUnique: query({ id: 't' }), delete: result() },
+      subscription: { count: query(0) }, servicePackage: { count: query(0) },
+    };
+    const { audit, prisma } = harness(tx);
+    const service = new ServiceTypesService(prisma as never, audit as never);
+    await expect(service.remove('t', actor)).resolves.toEqual({ id: 't', deleted: true });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'service_type.deleted' }), tx);
+  });
+
+  it('protects the base currency and original subscription denominations', async () => {
+    const tx = {
+      currency: { findUnique: query({ code: 'USD' }), delete: result() },
+      subscription: { count: query(1) }, servicePackageTerm: { count: query(0) },
+    };
+    const { audit, prisma } = harness(tx);
+    const service = new CurrenciesService(prisma as never, audit as never);
+    await expect(service.remove('jod', actor)).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.remove('USD', actor)).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.currency.delete).not.toHaveBeenCalled();
+  });
+
+  it('deletes an unused currency and audits the normalized code', async () => {
+    const tx = {
+      currency: { findUnique: query({ code: 'USD' }), delete: result() },
+      subscription: { count: query(0) }, servicePackageTerm: { count: query(0) },
+    };
+    const { audit, prisma } = harness(tx);
+    const service = new CurrenciesService(prisma as never, audit as never);
+    await expect(service.remove(' usd ', actor)).resolves.toEqual({ code: 'USD', deleted: true });
+    expect(tx.currency.delete).toHaveBeenCalledWith({ where: { code: 'USD' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'currency.deleted' }), tx);
+  });
+
+  it('removes an email scoped to the customer and prevents legacy fallback to the deleted address', async () => {
+    const tx = {
+      $queryRaw: query([]),
+      customerEmailAddress: {
+        findFirst: jest.fn<() => Promise<{ id: string; email: string } | null>>()
+          .mockResolvedValueOnce({ id: 'e', email: 'old@example.test' }).mockResolvedValueOnce(null),
+        delete: result(),
+      },
+      customerContact: { updateMany: result() }, customer: { updateMany: result() },
+    };
+    const { audit, prisma } = harness(tx);
+    const service = new CustomerChannelsService(prisma as never, audit as never, {} as never);
+    await expect(service.removeEmail('c', 'e', actor)).resolves.toEqual({ id: 'e', deleted: true });
+    expect(tx.customerEmailAddress.findFirst).toHaveBeenNthCalledWith(1, { where: { id: 'e', customerId: 'c' } });
+    expect(tx.customerContact.updateMany).toHaveBeenCalledWith({ where: { customerId: 'c', email: 'old@example.test' }, data: { email: null } });
+    expect(tx.customer.updateMany).toHaveBeenCalledWith({ where: { id: 'c' }, data: { primaryEmail: '' } });
+    expect(tx.customer.updateMany).toHaveBeenCalledWith({ where: { id: 'c', secondaryEmail: 'old@example.test' }, data: { secondaryEmail: null } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'customer.email_address_deleted' }), tx);
+  });
+
+  it('removes the phone and only clears the corresponding scalar and legacy values', async () => {
+    const tx = {
+      $queryRaw: query([]),
+      customerPhoneNumber: {
+        findFirst: jest.fn<() => Promise<{ id: string; phoneNumber: string } | null>>()
+          .mockResolvedValueOnce({ id: 'p', phoneNumber: '+962790000001' }).mockResolvedValueOnce(null),
+        delete: result(),
+      },
+      customerContact: { updateMany: result() }, customer: { updateMany: result() },
+    };
+    const { audit, prisma } = harness(tx);
+    const service = new CustomerChannelsService(prisma as never, audit as never, {} as never);
+    await expect(service.removePhone('c', 'p', actor)).resolves.toEqual({ id: 'p', deleted: true });
+    expect(tx.customer.updateMany).toHaveBeenCalledWith({ where: { id: 'c', phone: '+962790000001' }, data: { phone: null } });
+    expect(tx.customerContact.updateMany).toHaveBeenCalledWith({ where: { customerId: 'c', phone: '+962790000001' }, data: { phone: null } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'customer.phone_number_deleted' }), tx);
+  });
+
+  it('deletes the selected combined contact independently of separately managed channels', async () => {
+    const tx = { customerContact: { findFirst: query({ id: 'c', customerId: 'owner' }), delete: result() } };
+    const { audit, prisma } = harness(tx);
+    const service = new CustomersService(prisma as never, audit as never, {} as never, {} as never);
+    await expect(service.deleteContact('owner', 'c', actor)).resolves.toEqual({ id: 'c', deleted: true });
+    expect(tx.customerContact.delete).toHaveBeenCalledWith({ where: { id: 'c' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'customer.contact_deleted' }), tx);
+  });
+
+  it('preserves an issuer numbering history even after its customers and invoices have been deleted', async () => {
+    const tx = {
+      $queryRaw: query([]),
+      billingEntity: { findUnique: query({ id: 'i', _count: { customers: 0 }, lastInvoiceCounter: 0n }), delete: result() },
+      invoice: { count: query(0) }, mailConfiguration: { count: query(0) },
+      joFotaraConnection: { count: query(0) }, legacyImportRow: { count: query(0) },
+      customerCodeSequence: { findUnique: query({ lastValue: 10 }) }, invoiceSequence: { count: query(0) },
+    };
+    const { audit, prisma } = harness(tx);
+    const service = new BillingEntitiesService(prisma as never, audit as never, {} as never);
+    await expect(service.remove('i', actor)).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.billingEntity.delete).not.toHaveBeenCalled();
+  });
+
+  it('preserves a JoFotara connection referenced by invoice history', async () => {
+    const tx = {
+      $queryRaw: query([]), joFotaraConnection: { findFirst: query({ id: 'j' }), delete: result() },
+      fawtaraSubmission: { count: query(1) }, invoice: { count: query(0) },
+    };
+    const { audit, prisma } = harness(tx);
+    const service = new JoFotaraConnectionsService(prisma as never, {} as never, audit as never);
+    await expect(service.remove('issuer', 'j', actor)).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.joFotaraConnection.delete).not.toHaveBeenCalled();
+  });
+
+  it('does not delete an issuer mailbox when doing so would route to the enabled global mailbox', async () => {
+    const tx = {
+      $queryRaw: query([]), mailConfiguration: {
+        findUnique: query({ id: 'm', billingEntityId: 'issuer', enabled: false, inboundSyncEnabled: false, outboundSendEnabled: false }),
+        findFirst: query({ id: 'global' }), delete: result(),
+      },
+    };
+    const { audit, prisma } = harness(tx);
+    const service = new MailSettingsService(prisma as never, {} as never, audit as never, {} as never, {} as never, {} as never, {} as never);
+    await expect(service.remove('m', actor)).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.mailConfiguration.delete).not.toHaveBeenCalled();
+  });
+});

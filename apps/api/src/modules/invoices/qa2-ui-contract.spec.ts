@@ -22,4 +22,16 @@ describe('QA2 operational UI contracts', () => {
     expect(component('invoice-payments-panel.tsx')).toContain('Delete payment / receipt');
     expect(component('invoice-detail.tsx')).not.toContain('Official invoice profile');
   });
+  it('exposes ADMIN deletion for the expanded record-management surfaces', () => {
+    for (const name of [
+      'technical-connections-manager.tsx', 'subscription-modal.tsx',
+      'service-packages-manager.tsx', 'service-types-manager.tsx', 'currencies-manager.tsx',
+      'customer-channels-manager.tsx', 'customer-detail.tsx', 'billing-entities-manager.tsx',
+      'jofotara-connections.tsx', 'settings-manager.tsx',
+    ]) {
+      const source = component(name);
+      expect(source).toContain("method: 'DELETE'");
+      expect(source).toContain('Delete');
+    }
+  });
 });
