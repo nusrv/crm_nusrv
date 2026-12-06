@@ -36,7 +36,8 @@ interface Customer {
   taxNumber: string | null;
   status: 'ACTIVE' | 'INACTIVE';
   notes: string | null;
-  billingEntity: BillingEntity;
+  billingEntity: BillingEntity | null;
+  billingEntityNameSnapshot?: string | null;
   contacts?: Array<{
     id: string;
     role: string;
@@ -194,7 +195,7 @@ export function CustomerDetail() {
       </Link>
       <PageHeading
         title={customerCombinedLabel(detail)}
-        description={`${detail.customerCode} · ${detail.billingEntity.name} · ${detail.status}`}
+        description={`${detail.customerCode} · ${detail.billingEntity?.name ?? detail.billingEntityNameSnapshot ?? 'Unassigned issuer'} · ${detail.status}`}
       />
       {can('ADMIN') && <CustomerBalancesPanel customerId={customerId} />}
       {!contactFormOpen && (

@@ -47,7 +47,8 @@ interface RenewalCase {
       customerCode: string;
       nameEn: string | null;
       nameAr: string | null;
-      billingEntity: { name: string };
+      billingEntity: { name: string } | null;
+      billingEntityNameSnapshot?: string | null;
     };
     serviceType: { name: string } | null;
     serviceTypeNameSnapshot?: string | null;
@@ -600,7 +601,7 @@ export function RenewalCasesManager() {
                   <td>
                     {subscription.sellingPrice} {subscription.currency}
                   </td>
-                  <td>{customer.billingEntity.name}</td>
+                  <td>{customer.billingEntity?.name ?? customer.billingEntityNameSnapshot ?? 'Unassigned issuer'}</td>
                   <td>
                     <span className="status-pill">{workspaceStatus(renewalCase.status)}</span>
                   </td>

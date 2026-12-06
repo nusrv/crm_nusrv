@@ -181,6 +181,7 @@ export class InvoicesService {
     };
     const calculated = calculateInvoice([lineInput]);
     const billingEntity = subscription.customer.billingEntity;
+    if (!billingEntity) throw new BadRequestException('Assign an active issuer to the customer before creating an invoice.');
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -327,7 +328,7 @@ export class InvoicesService {
               phoneNumbers: { where: { active: true }, orderBy: [{ primary: 'desc' }, { createdAt: 'asc' }], take: 1 },
             } })
           : null;
-        if (input.customerId && (!customer || customer.billingEntityId !== input.billingEntityId ||
+        if (input.customerId && (!customer || customer.billingEntityId !== input.billingEntityId || customer.billingEntityLiveId === null ||
             customer.status !== 'ACTIVE')) {
           throw new BadRequestException('Choose an active customer belonging to the invoice issuer.');
         }

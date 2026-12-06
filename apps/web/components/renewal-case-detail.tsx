@@ -74,7 +74,8 @@ interface RenewalCaseDetailData {
       contactName: string | null;
       primaryEmail: string;
       phone: string | null;
-      billingEntity: { name: string };
+      billingEntity: { name: string } | null;
+      billingEntityNameSnapshot?: string | null;
     };
   };
   holds: HoldEntry[];
@@ -259,7 +260,7 @@ function RenewalCaseBody({
             <span className="muted">Customer Code:</span> {customer.customerCode}
           </p>
           <p>
-            <span className="muted">Billing Entity:</span> {customer.billingEntity.name}
+            <span className="muted">Billing Entity:</span> {customer.billingEntity?.name ?? customer.billingEntityNameSnapshot ?? 'Unassigned issuer'}
           </p>
           <p>
             <span className="muted">English name:</span> {customer.nameEn ?? '—'}

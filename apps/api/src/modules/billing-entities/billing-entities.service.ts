@@ -133,9 +133,6 @@ export class BillingEntitiesService {
         await tx.$queryRaw`SELECT id FROM billing_entities WHERE id = ${id} FOR UPDATE`;
         const record = await tx.billingEntity.findUnique({ where: { id }, select: { ...safeSelect, lastInvoiceCounter: true } });
         if (!record) throw new NotFoundException('Billing entity not found.');
-        if (record._count.customers) {
-          throw new ConflictException('Reassign customers before deleting their issuer. Their subscriptions and invoices must remain independent.');
-        }
         const pending = await tx.invoice.count({ where: { billingEntityLiveId: id, OR: [
           { submissionLock: { not: null } }, { submissions: { some: { outcome: { in: ['PENDING', 'UNKNOWN'] } } } },
         ] } });
@@ -165,6 +162,7 @@ export class BillingEntitiesService {
           eventKey: 'billing_entity.numbering_retired', subjectType: 'BillingEntityCode',
           subjectId: record.code.toUpperCase(), metadata: { invoiceCounter: record.lastInvoiceCounter.toString(), years, originalIssuerId: id },
           ipAddress: context.ipAddress }, tx);
+        const customers = await tx.customer.updateMany({ where: { billingEntityLiveId: id }, data: { billingEntityLiveId: null, billingEntityNameSnapshot: record.name } });
         const invoices = await tx.invoice.updateMany({ where: { billingEntityLiveId: id }, data: { billingEntityLiveId: null, revision: { increment: 1 } } });
         await tx.invoiceBrandingProfile.deleteMany({ where: { billingEntityId: id } });
         // Immutable assets keep their original issuer ID and remain available to invoice/receipt snapshots.
@@ -177,7 +175,7 @@ export class BillingEntitiesService {
           actorType: ActorType.USER, actorId: context.actorId, eventKey: 'billing_entity.deleted',
           subjectType: 'BillingEntity', subjectId: id,
           oldState: { id, code: record.code, name: record.name, customerCodePrefix: record.customerCodePrefix }, newState: { deleted: true },
-          metadata: { detachedInvoices: invoices.count, detachedImportRows: imports.count, importRowsReturnedToReview: readyRows.length },
+          metadata: { detachedCustomers: customers.count, detachedInvoices: invoices.count, detachedImportRows: imports.count, importRowsReturnedToReview: readyRows.length },
           ipAddress: context.ipAddress,
         }, tx);
         return { id, deleted: true };

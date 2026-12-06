@@ -120,6 +120,7 @@ export class ManualRenewalService {
       await this.lockCurrentCycle(tx, row.subscriptionId, row.dueDate);
       if (row.communicationRevision !== input.expectedRevision) throw new ConflictException('Renewal changed since the draft was prepared. Refresh and prepare a new message.');
       if (row.subscription.status !== 'ACTIVE' || row.subscription.customer.status !== 'ACTIVE') throw new ConflictException('The subscription and customer must be active to send a renewal message.');
+      if (row.subscription.customer.billingEntityLiveId === null) throw new ConflictException('Assign an active issuer before sending a renewal message.');
       const reference = readableRenewalReference(id, row.dueDate);
       if (!input.subject.includes(`[${reference}]`)) throw new BadRequestException('Keep the renewal reference in the subject.');
       const recipient = await this.validateRecipient(tx, row.subscription.customerId, input.recipientContactId, input.recipient);
@@ -179,6 +180,7 @@ export class ManualRenewalService {
           original.subscriptionId !== row.subscriptionId || original.customerId !== row.subscription.customerId) {
         throw new ConflictException('The original message no longer matches an active customer and subscription for this case.');
       }
+      if (row.subscription.customer.billingEntityLiveId === null) throw new ConflictException('Assign an active issuer before sending a renewal message.');
       const purpose = original.purpose === 'CLARIFICATION' ? 'CLARIFICATION' : 'REMINDER';
       requireSendEligibility(row, purpose);
       requireCurrentCycle(row);

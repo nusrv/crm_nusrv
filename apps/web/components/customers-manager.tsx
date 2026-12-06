@@ -34,7 +34,8 @@ interface Customer {
   status: 'ACTIVE' | 'INACTIVE';
   notes: string | null;
   billingEntityId: string;
-  billingEntity: BillingEntity;
+  billingEntity: BillingEntity | null;
+  billingEntityNameSnapshot?: string | null;
   _count: { subscriptions: number };
 }
 
@@ -165,7 +166,7 @@ export function CustomersManager() {
       country: value('country') || undefined,
       taxNumber: value('taxNumber') || undefined,
       preferredLanguage: value('preferredLanguage'),
-      billingEntityId: value('billingEntityId'),
+      billingEntityId: editing && value('billingEntityId') === editing.billingEntityId ? undefined : value('billingEntityId'),
       // Lifecycle status is never sent through this generic edit/create form once a customer
       // already exists — the API rejects it there (see UpdateCustomerDto). Only the create path
       // may set an initial status; existing customers are deactivated/reactivated through their
@@ -179,7 +180,7 @@ export function CustomersManager() {
         method: editing ? 'PATCH' : 'POST',
         body: JSON.stringify(body),
       });
-      setSuccess(editing ? 'Customer updated and audited.' : 'Customer created and audited.');
+      setSuccess(editing ? 'Customer updated.' : 'Customer created.');
       setEditing(saved);
       saveState.markSaved();
       await load().catch(() => setError('Saved successfully, but the list could not be refreshed.'));
@@ -396,6 +397,7 @@ export function CustomersManager() {
                 required
               >
                 <option value="">Select…</option>
+                {editing && !entities.some(entity => entity.id === editing.billingEntityId && entity.active) && <option value={editing.billingEntityId}>{editing.billingEntity?.name ?? editing.billingEntityNameSnapshot ?? 'Historical issuer'} — unavailable</option>}
                 {entities
                   .filter((entity) => entity.active)
                   .map((entity) => (
@@ -579,7 +581,7 @@ export function CustomersManager() {
                     <br />
                     <span className="muted">{customer.phone}</span>
                   </td>
-                  <td>{customer.billingEntity.name}</td>
+                  <td>{customer.billingEntity?.name ?? customer.billingEntityNameSnapshot ?? 'Unassigned issuer'}</td>
                   <td>{customer._count.subscriptions}</td>
                   <td>
                     <span className="status-pill">{customer.status}</span>

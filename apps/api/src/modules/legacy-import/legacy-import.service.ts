@@ -984,6 +984,7 @@ export class LegacyImportService {
         });
         if (!customer)
           throw new BadRequestException('Selected existing customer no longer exists.');
+        if (customer.billingEntityLiveId === null) throw new BadRequestException('Assign an existing issuer to the selected customer before approval.');
         customerId = customer.id;
       } else {
         if (!mapping.customer) throw new BadRequestException('Mapped customer data is required.');
@@ -1012,6 +1013,7 @@ export class LegacyImportService {
           const created = await tx.customer.create({
             data: {
               ...customerInput,
+              billingEntityLiveId: customerInput.billingEntityId,
               customerCode,
               sourceLegacyReference: canonicalCustomerReference ?? row.sourceReference,
               sourceSequence: canonicalSourceSequence,
@@ -1279,9 +1281,10 @@ export class LegacyImportService {
         throw new BadRequestException('Select the existing customer.');
       const customer = await this.prisma.customer.findUnique({
         where: { id: input.candidateCustomerId },
-        select: { billingEntityId: true },
+        select: { billingEntityId: true, billingEntityLiveId: true },
       });
       if (!customer) throw new BadRequestException('Selected customer does not exist.');
+      if (customer.billingEntityLiveId === null) throw new BadRequestException('Assign an existing issuer to the selected customer before approval.');
       return customer;
     }
     if (!input.customer) throw new BadRequestException('Complete the mapped customer data.');

@@ -294,7 +294,10 @@ model CustomerCodeSequence {
 
 model Customer {
   id                       String                    @id @default(uuid()) @db.VarChar(36)
+  // Preserve the last explicitly assigned issuer ID when its configuration is deleted.
   billingEntityId          String                    @map("billing_entity_id") @db.VarChar(36)
+  billingEntityLiveId      String?                   @map("billing_entity_live_id") @db.VarChar(36)
+  billingEntityNameSnapshot String?                  @map("billing_entity_name_snapshot") @db.VarChar(191)
   customerCode             String                    @unique @map("customer_code")
   nameEn                   String?                   @map("name_en")
   nameAr                   String?                   @map("name_ar")
@@ -312,7 +315,7 @@ model Customer {
   notes                    String?                   @db.Text
   createdAt                DateTime                  @default(now()) @map("created_at")
   updatedAt                DateTime                  @updatedAt @map("updated_at")
-  billingEntity            BillingEntity             @relation(fields: [billingEntityId], references: [id], onDelete: Restrict)
+  billingEntity            BillingEntity?            @relation(fields: [billingEntityLiveId], references: [id], onDelete: Restrict, map: "customers_billing_entity_live_fkey")
   subscriptions            Subscription[]
   contacts                 CustomerContact[]
   emailAddresses           CustomerEmailAddress[]
@@ -326,6 +329,7 @@ model Customer {
   invoices                 Invoice[]
 
   @@index([billingEntityId])
+  @@index([billingEntityLiveId], map: "customers_billing_entity_live_idx")
   @@index([nameEn])
   @@index([nameAr])
   @@index([primaryEmail])

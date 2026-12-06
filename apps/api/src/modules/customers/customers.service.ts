@@ -119,6 +119,7 @@ export class CustomersService {
         const customer = await tx.customer.create({
           data: {
             ...customerData,
+            billingEntityLiveId: input.billingEntityId,
             customerCode,
             sourceSequence,
             emailAddresses: {
@@ -184,6 +185,7 @@ export class CustomersService {
       include: customerInclude,
     });
     if (!oldState) throw new NotFoundException('Customer not found.');
+    if (input.billingEntityId === null) throw new BadRequestException('Select an active issuer or leave the current assignment unchanged.');
     if (input.billingEntityId) await this.requireActiveBillingEntity(input.billingEntityId);
     const { phoneCountryCallingCode, ...customerData } = input;
     // Only re-validate the calling-code prefix when the phone value is actually changing.
@@ -211,7 +213,7 @@ export class CustomersService {
       return await this.prisma.$transaction(async (tx) => {
         const customer = await tx.customer.update({
           where: { id },
-          data: customerData,
+          data: { ...customerData, billingEntityLiveId: input.billingEntityId, billingEntityNameSnapshot: input.billingEntityId ? null : undefined },
           include: customerInclude,
         });
         await this.audit.record(

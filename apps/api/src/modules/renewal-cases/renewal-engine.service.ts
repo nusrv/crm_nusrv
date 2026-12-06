@@ -660,7 +660,7 @@ export class RenewalEngineService {
       serviceDescription: subscription.description ?? subscription.name,
       renewalAmount: subscription.sellingPrice.toFixed(3),
       currency: subscription.currency,
-      billingEntity: subscription.customer.billingEntity.name,
+      billingEntity: subscription.customer.billingEntity?.name ?? subscription.customer.billingEntityNameSnapshot ?? 'Unassigned issuer',
       renewalCaseReference: renewalCaseId,
     };
   }

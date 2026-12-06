@@ -65,6 +65,7 @@ const renewalCaseInclude = {
           contactName: true,
           primaryEmail: true,
           phone: true,
+          billingEntityNameSnapshot: true,
           billingEntity: { select: { id: true, code: true, name: true } },
         },
       },
