@@ -19,6 +19,14 @@ describe('RenewalWorker', () => {
     });
   });
 
+  it('runs the dedicated case-only job without evaluating mail', async () => {
+    const result = { casesCreated: 1, limitReached: false };
+    const engine = { reconcileCases: jest.fn(() => Promise.resolve(result)), evaluateAll: jest.fn() };
+    const worker = new RenewalWorker(engine as never);
+    await expect(worker.process({ name: 'reconcile-renewal-cases', data: { trigger: 'manual', actorId: 'admin-1' } } as never)).resolves.toEqual(result);
+    expect(engine.evaluateAll).not.toHaveBeenCalled();
+  });
+
   it('rejects unknown queue jobs', async () => {
     const worker = new RenewalWorker({ evaluateAll: jest.fn() } as never);
     await expect(worker.process({ name: 'send-email', data: {} } as never)).rejects.toThrow(

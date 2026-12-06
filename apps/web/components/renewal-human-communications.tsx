@@ -32,6 +32,7 @@ export function RenewalHumanCommunications({
   communicationRevision,
   clarificationPending,
   canManage,
+  currentCycle = true,
   onChanged,
   prepareOnOpen = false,
 }: {
@@ -40,6 +41,7 @@ export function RenewalHumanCommunications({
   communicationRevision: number;
   clarificationPending: boolean;
   canManage: boolean;
+  currentCycle?: boolean;
   onChanged: () => Promise<void>;
   prepareOnOpen?: boolean;
 }) {
@@ -65,7 +67,7 @@ export function RenewalHumanCommunications({
   }, [root]);
 
   useEffect(() => {
-    if (!prepareOnOpen || !canManage) return;
+    if (!prepareOnOpen || !canManage || !currentCycle) return;
     let mounted = true;
     void apiRequest<Preview>(`${root}/reminder-preview`).then((draft) => {
       if (!mounted) return;
@@ -74,7 +76,7 @@ export function RenewalHumanCommunications({
       setRecipientIndex(draft.options.findIndex((item) => item.contactId === draft.recipientContactId && item.email === draft.recipient));
     }).catch((cause: unknown) => { if (mounted) setError(cause instanceof Error ? cause.message : 'Unable to prepare reminder.'); });
     return () => { mounted = false; };
-  }, [root, prepareOnOpen, canManage]);
+  }, [root, prepareOnOpen, canManage, currentCycle]);
 
   async function act(action: () => Promise<void>) {
     if (actionInFlight.current) return;
@@ -117,7 +119,7 @@ export function RenewalHumanCommunications({
 
   function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!preview) return;
+    if (!preview || !currentCycle) return;
     const recipient = preview.options[recipientIndex];
     if (!recipient) return;
     void act(async () => {
@@ -150,14 +152,14 @@ export function RenewalHumanCommunications({
       <Notice message={message} tone="success" />
       {canManage && reviewable && (
         <div className="flex flex-wrap gap-2">
-          {(reminderStatuses.includes(status) || clarificationPending) && (
+          {currentCycle && (reminderStatuses.includes(status) || clarificationPending) && (
             <button className="button-small" disabled={busy} onClick={compose} type="button">
               {clarificationPending ? 'Prepare Clarification' : 'Prepare Reminder'}
             </button>
           )}
         </div>
       )}
-      {preview && (
+      {preview && currentCycle && (
         <form className="form-grid" onSubmit={send}>
           <div className="field-wide"><p>{preview.service} · Due {preview.dueDate.slice(0, 10)} · {preview.termMonths ?? 'Unconfigured'} months · {preview.amount} {preview.currency}</p>
             {preview.options.length > 0 && !preview.recipient && <p className="muted">No preferred renewal address. Select another registered contact explicitly, or add a preferred billing or primary contact.</p>}
@@ -222,7 +224,7 @@ export function RenewalHumanCommunications({
           {canManage && reviewable && <div className="mt-2 flex gap-2 flex-wrap">
             <button className="button-small" disabled={busy} onClick={() => review('mark-accepted', reply.id)} type="button">Accept Renewal</button>
             <button className="button-small" disabled={busy} onClick={() => review('mark-do-not-renew', reply.id)} type="button">Do Not Renew</button>
-            {!clarificationPending && <button className="button-small" disabled={busy} onClick={() => review('needs-clarification', reply.id)} type="button">Needs Clarification</button>}
+            {currentCycle && !clarificationPending && <button className="button-small" disabled={busy} onClick={() => review('needs-clarification', reply.id)} type="button">Needs Clarification</button>}
             <button className="button-small" disabled={busy} onClick={() => review('keep-in-review', reply.id)} type="button">Keep in Review</button>
           </div>}
           {canManage && (

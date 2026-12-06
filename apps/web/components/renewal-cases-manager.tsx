@@ -36,6 +36,7 @@ interface RenewalCase {
   subscription: {
     id: string;
     subscriptionCode: string;
+    renewalDate: string;
     name: string;
     status: string;
     sellingPrice: string;
@@ -610,9 +611,10 @@ export function RenewalCasesManager() {
               const days = asOf ? daysUntilDue(renewalCase.dueDate, asOf) : 0;
               const { subscription } = renewalCase;
               const { customer } = subscription;
+              const historicalCycle = renewalCase.dueDate.slice(0, 10) !== subscription.renewalDate.slice(0, 10);
               return (
                 <tr key={renewalCase.id}>
-                  <td>{renewalCase.dueDate.slice(0, 10)}</td>
+                  <td>{renewalCase.dueDate.slice(0, 10)}{historicalCycle && <p className="muted text-xs" title={'Current subscription due date: ' + subscription.renewalDate.slice(0, 10)}>Historical cycle</p>}</td>
                   <td className={urgencyOf(days) === 'overdue' ? 'danger' : undefined}>
                     {daysLeftLabel(days)}
                   </td>
@@ -662,7 +664,7 @@ export function RenewalCasesManager() {
                     >
                       View
                     </button>
-                    {canHold && ['UPCOMING', 'REMINDER_CYCLE', 'AWAITING_CUSTOMER'].includes(renewalCase.status) && !renewalCase.clarificationPending && (
+                    {canHold && !historicalCycle && ['UPCOMING', 'REMINDER_CYCLE', 'AWAITING_CUSTOMER'].includes(renewalCase.status) && !renewalCase.clarificationPending && (
                       <button className="button-small" type="button" onClick={() => { setPrepareOnOpen(true); setDetailCaseId(renewalCase.id); }}>Prepare Reminder</button>
                     )}
                     {canHold && renewalCase.unreadReplyCount > 0 && (

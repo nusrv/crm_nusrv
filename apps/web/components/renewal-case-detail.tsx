@@ -252,6 +252,7 @@ function RenewalCaseBody({
     (hold) => hold.active && (!hold.expiresAt || new Date(hold.expiresAt) > new Date()),
   );
   const { customer } = detail.subscription;
+  const historicalCycle = detail.dueDate.slice(0, 10) !== detail.subscription.renewalDate.slice(0, 10);
   const isTerminal = TERMINAL_STATUSES.has(detail.status);
   const invoices = detail.invoices ?? [];
   const approvedRenewal = detail.status === 'ACCEPTED' && detail.customerDecision === 'ACCEPTED' &&
@@ -264,6 +265,7 @@ function RenewalCaseBody({
     <div className="space-y-6">
       <section>
         <h4 className="font-medium">Renewal summary</h4>
+        {historicalCycle && <p className="muted text-sm mt-2">Historical cycle. Current subscription due date: {detail.subscription.renewalDate.slice(0, 10)}. New reminders for this case are blocked; prior history and approved renewal recovery remain available.</p>}
         <div className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
           <p>
             <span className="muted">Due date:</span> {detail.dueDate.slice(0, 10)}
@@ -286,7 +288,7 @@ function RenewalCaseBody({
         </div>
       </section>
 
-      {canManage && <RenewalHumanCommunications caseId={detail.id} status={detail.status} communicationRevision={detail.communicationRevision} clarificationPending={detail.clarificationPending} canManage={canManage} onChanged={onChanged} prepareOnOpen={prepareOnOpen} />}
+      {canManage && <RenewalHumanCommunications caseId={detail.id} status={detail.status} communicationRevision={detail.communicationRevision} clarificationPending={detail.clarificationPending} canManage={canManage} currentCycle={!historicalCycle} onChanged={onChanged} prepareOnOpen={prepareOnOpen} />}
       <section className="rounded-lg border border-[var(--line)] p-4">
         <div className="flex items-center justify-between gap-3">
           <h4 className="font-medium">Customer</h4>

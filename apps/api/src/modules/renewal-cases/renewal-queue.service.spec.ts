@@ -55,3 +55,14 @@ describe('RenewalQueueService', () => {
     );
   });
 });
+
+describe('R6 reconciliation job visibility', () => {
+  it('exposes only the requesting operator’s manual job and real completion count', async () => {
+    const job = { name: 'reconcile-renewal-cases', data: { trigger: 'manual', actorId: 'owner' },
+      returnvalue: { casesCreated: 2, limitReached: false }, getState: jest.fn(() => Promise.resolve('completed')) };
+    const service = new RenewalQueueService({ getJob: jest.fn(() => Promise.resolve(job)) } as never, {} as never, {} as never);
+    await expect(service.reconciliationStatus('job', 'other')).resolves.toEqual({ status: 'NOT_FOUND' });
+    expect(job.getState).not.toHaveBeenCalled();
+    await expect(service.reconciliationStatus('job', 'owner')).resolves.toEqual({ status: 'COMPLETED', casesCreated: 2, limitReached: false });
+  });
+});

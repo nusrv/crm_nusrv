@@ -115,7 +115,7 @@ export class RenewalEngineService {
     for (const candidate of candidates.slice(0, RECONCILE_LIMIT)) {
       try {
         const created = await this.prisma.$transaction(async (tx) => {
-          const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM subscriptions WHERE id = ${candidate.id} FOR UPDATE`;
+          const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id WHERE s.id = ${candidate.id} AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' AND s.renewal_date <= ${horizon} FOR UPDATE`;
           if (!locked.length) return false;
           const subscription = await tx.subscription.findFirst({
             where: { id: candidate.id, status: SubscriptionStatus.ACTIVE, customer: { status: CustomerStatus.ACTIVE }, renewalDate: { lte: horizon } },
