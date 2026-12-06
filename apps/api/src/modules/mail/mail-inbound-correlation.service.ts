@@ -20,6 +20,7 @@ export interface CorrelationOutcome {
 
 interface CorrelationParams {
   mailConfigurationId: string;
+  mailboxBillingEntityId: string | null;
   fromAddress: string | undefined;
   subject: string;
   occurredAt: Date;
@@ -144,14 +145,30 @@ export class MailInboundCorrelationService {
 
     const thread = await tx.communicationThread.findUniqueOrThrow({
       where: { id: match.threadId },
-      select: { id: true, customerId: true, renewalCaseId: true, status: true },
+      select: { id: true, customerId: true, renewalCaseId: true, status: true, mailConfigurationId: true },
     });
 
+    const quarantine = () => this.createGeneralThread(tx, params, null, ThreadStatus.HUMAN_REVIEW, ClassificationStatus.HUMAN_REVIEW);
+    if (thread.mailConfigurationId !== params.mailConfigurationId) return quarantine();
+    if (params.mailboxBillingEntityId) {
+      const billingEntityId = params.mailboxBillingEntityId;
+      if (thread.customerId && !(await tx.customer.findFirst({ where: { id: thread.customerId, billingEntityId }, select: { id: true } }))) {
+        return quarantine();
+      }
+      if (thread.renewalCaseId && !(await tx.renewalCase.findFirst({
+        where: { id: thread.renewalCaseId, subscription: { customer: { billingEntityId, ...(thread.customerId ? { id: thread.customerId } : {}) } } },
+        select: { id: true },
+      }))) return quarantine();
+    }
     let classificationStatus: ClassificationStatus = ClassificationStatus.PENDING;
     let escalate = false;
 
     if (thread.customerId && params.fromAddress) {
-      const sender = await this.senderResolution.resolveSenderCustomer(params.fromAddress, tx);
+      const sender = await this.senderResolution.resolveSenderCustomer(params.fromAddress, tx, params.mailboxBillingEntityId);
+      if (params.mailboxBillingEntityId && sender.outcome === 'unattributed') {
+        const globalSender = await this.senderResolution.resolveSenderCustomer(params.fromAddress, tx);
+        if (globalSender.outcome !== 'unattributed') return quarantine();
+      }
       if (sender.outcome === 'unique' && sender.customerId !== thread.customerId) {
         // §20 — sender conflicts with the thread's Customer: preserve the match, never rewrite
         // the thread's Customer, escalate for a human to look at.
@@ -221,14 +238,15 @@ export class MailInboundCorrelationService {
       select: {
         id: true,
         status: true,
-        subscription: { select: { customerId: true } },
+        subscription: { select: { customerId: true, customer: { select: { billingEntityId: true } } } },
         communicationThread: { select: { id: true, mailConfigurationId: true, status: true } },
       },
     });
     if (!renewalCase) return null;
+    if (params.mailboxBillingEntityId && renewalCase.subscription.customer.billingEntityId !== params.mailboxBillingEntityId) return { outcome: 'reject' };
 
     const sender = params.fromAddress
-      ? await this.senderResolution.resolveSenderCustomer(params.fromAddress, tx)
+      ? await this.senderResolution.resolveSenderCustomer(params.fromAddress, tx, params.mailboxBillingEntityId)
       : { outcome: 'unattributed' as const };
     if (sender.outcome !== 'unique' || sender.customerId !== renewalCase.subscription.customerId) {
       return { outcome: 'reject' };
@@ -255,6 +273,7 @@ export class MailInboundCorrelationService {
       subject: params.subject,
       occurredAt: params.occurredAt,
     });
+    if (thread.mailConfigurationId !== params.mailConfigurationId || thread.customerId !== sender.customerId) return { outcome: 'reject' };
 
     let classificationStatus: ClassificationStatus = ClassificationStatus.PENDING;
     if (TERMINAL_STATUSES.includes(renewalCase.status)) {
@@ -280,7 +299,7 @@ export class MailInboundCorrelationService {
     forcedHumanReview: boolean,
   ): Promise<CorrelationOutcome> {
     const sender = params.fromAddress
-      ? await this.senderResolution.resolveSenderCustomer(params.fromAddress, tx)
+      ? await this.senderResolution.resolveSenderCustomer(params.fromAddress, tx, params.mailboxBillingEntityId)
       : { outcome: 'unattributed' as const };
 
     if (sender.outcome === 'unique') {
