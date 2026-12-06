@@ -2,7 +2,7 @@
 
 Date: 2026-12-06
 Branch: `work/r6-qa1-remediation`
-Source checkpoint: `4e4ee327a38f082560bac153dfe7391860e3a439`
+Source checkpoint: `39a582d0666ce7461b44d439f7e4471e215ec48c`
 
 ## Controlling requirement
 
@@ -25,25 +25,26 @@ The owner states that ADMIN permanent deletion of any CRM record without mandato
 | JoFotara connection | Partial | Invoice and submission references protected. |
 | Mail configuration | Partial | Existing thread/message/outbox/DSN/cursor evidence and global-fallback risk protected. |
 | Staff account | Partial | Physical deletion of independent account; reauthentication and security boundaries; historical references protected. |
-| Reminder rule | Partial | Delete when no recorded outbox refers to it. |
+| Reminder rule | Implemented, runtime unverified | Detach historical messages and cancel safe queued sends; temporary processing guard. Explicit seed run may recreate defaults. |
 | Reminder template | Partial | Delete when no reminder rule refers to it. |
-| Notification rule | Partial | Delete when no recorded outbox refers to it. |
+| Notification rule | Implemented, runtime unverified | Detach historical messages and cancel safe queued sends; temporary processing guard. Explicit seed run may recreate defaults. |
 | Legacy import batch | Implemented | All statuses, detach import links; live records and prior approval audits retained. |
 | Legacy import row | Implemented | All statuses, detach import links and recompute remaining batch status; original workbook source-row count retained. |
-| Renewal case | Open | No independent delete route; active subscription reconciliation would recreate same cycle; required outbox/hold/evaluation relations and invoice source associations. |
-| Communication thread / individual email | Open | No independent deletion route; provider re-ingestion/deduplication, thread correlation, classifications, reply/renewal outboxes and evidence must be preserved or explicitly detached. |
-| Outbox / uncertain send / mail evidence / Action Queue | Open | No general delete route; deletion while worker may be sending or acceptance uncertain can erase evidence and permit unsafe retries. |
+| Renewal case | Implemented, runtime unverified | All lifecycle states; audit cycle marker prevents same-date recreation; detaches invoice, preserves subscription tracking date; active send lease temporarily blocks deletion. |
+| Communication thread / individual email | Implemented, runtime unverified | Physical selected record deletion; exact IMAP identity marker; dependent classifications and linked selected outboxes removed; immutable attempt/audit evidence retained. |
+| Outbox / uncertain send | Implemented, runtime unverified | Separate renewal/operator outbox delete; hashed request/resend markers and retained evidence; canonical email survives separate outbox deletion; active lease temporarily blocks. |
+| Action Queue DSN tasks/reviews and mail evidence | Open | Retention and local deletion policy/design required; resolve is not physical deletion. |
 | Audit, sequence counters, sessions, internal evidence and system configuration | Open / reserved design boundary | Distinguish user-selected business data deletion from deletion of security/financial integrity records; no blanket audit erasure or counter reset. |
 
 ## Required remaining design and implementation
 
 1. Preserve original billing/subscription values by decoupling required master-data references from immutable snapshots where necessary. Establish an explicit policy for required master-data deletion: reassignment, nullable snapshot-backed relationship, or owner-selected dependent deletion. Do not silently delete unrelated invoices/subscriptions or change contract currency. Preserve issuer number allocation history independently before allowing issuer deletion/recreation.
 2. For referenced staff/configuration records, decouple historical attribution and immutable settings snapshots as appropriate. Retain the established reauthentication, MFA, current session and at-least-one-ADMIN guarantees. For renewal rules/templates, preserve historical message evidence and determine how deleted defaults are handled by explicit seed runs; do not restart customer-reminder automation.
-3. Design renewal case deletion together with the reconciliation policy. A physical deletion without a durable cycle-level decision will recreate a new record from the same active subscription. Preserve formal invoices and actual subscription renewal dates; no implicit customer decision.
-4. Design local message/thread deletion with durable provider identity/tombstones, pending/in-flight-send coordination, and safe handling of SMTP-uncertain evidence. No provider-side mailbox deletion. Keep thread correlation and audit traceability; review dependent AI records only as historical data, not operational AI.
+3. Source implementation added durable audit-backed subscription/due-date deletion suppression. Verify scheduled and manual reconciliation, new due date eligibility, stale-worker and concurrent deletion/fulfillment behavior on MariaDB.
+4. Source implementation added exact IMAP identity and outbound request/resend tombstones, local thread/message/outbox deletion and active-lease guards. Verify concurrent ingestion, queueing, resend, worker claims and parent deletion on MariaDB. Define DSN task/review and evidence retention/removal; no provider-side deletion.
 5. Review the final reachable UI routes, conditional states, validation/exception paths and invoice/receipt print output. Verify latest authoritative company reference PDF and approved individual layout against rendered PDFs in the authorized environment. Do not claim visual parity from source alone.
 6. After source review and explicit deployment authorization, run the existing Plesk-only typecheck/lint, Prisma validation, full isolated mock regression, renderer and production build, then controlled live/browser acceptance. Do not use destructive test fixtures against application data.
 
 ## Verification status
 
-GitHub source changes only. No test, typecheck, lint, build, browser, live MariaDB or rendered-PDF verification executed in this continuation. No schema changes or migration introduced. No merge or deployment. QA2 remains open; the restrictions above are not approved exceptions.
+GitHub source changes only. No test, typecheck, lint, build, browser, live MariaDB or rendered-PDF verification executed in this continuation. New audit markers are required integrity data: do not erase the audit ledger or disable marker checks. No schema changes or migration introduced. No merge or deployment. QA2 remains open; the restrictions above are not approved exceptions.
