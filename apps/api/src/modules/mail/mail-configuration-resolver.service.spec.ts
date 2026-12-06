@@ -29,7 +29,7 @@ describe('MailConfigurationResolverService', () => {
   it('uses an enabled BillingEntity override without ever querying GLOBAL', async () => {
     const override = makeConfig({ billingEntityId: 'be-1', enabled: true });
     const findFirst = jest.fn(() => Promise.resolve(override));
-    const prisma = { mailConfiguration: { findFirst } };
+    const prisma = { mailConfiguration: { findFirst }, auditEvent: { findFirst: jest.fn(() => Promise.resolve(null)) } };
     const config = { get: () => 'test' };
     const service = new MailConfigurationResolverService(prisma as never, config as never, fakeClock());
 
@@ -42,7 +42,7 @@ describe('MailConfigurationResolverService', () => {
   it('never falls back to GLOBAL when the override exists but is disabled', async () => {
     const override = makeConfig({ billingEntityId: 'be-1', enabled: false });
     const findFirst = jest.fn(() => Promise.resolve(override));
-    const prisma = { mailConfiguration: { findFirst } };
+    const prisma = { mailConfiguration: { findFirst }, auditEvent: { findFirst: jest.fn(() => Promise.resolve(null)) } };
     const config = { get: () => 'test' };
     const service = new MailConfigurationResolverService(prisma as never, config as never, fakeClock());
 
@@ -57,7 +57,7 @@ describe('MailConfigurationResolverService', () => {
     const findFirst = jest.fn((args: { where: { billingEntityId: unknown } }) =>
       Promise.resolve(args.where.billingEntityId === null ? global : null),
     );
-    const prisma = { mailConfiguration: { findFirst } };
+    const prisma = { mailConfiguration: { findFirst }, auditEvent: { findFirst: jest.fn(() => Promise.resolve(null)) } };
     const config = { get: () => 'test' };
     const service = new MailConfigurationResolverService(prisma as never, config as never, fakeClock());
 
@@ -72,7 +72,7 @@ describe('MailConfigurationResolverService', () => {
     const findFirst = jest.fn((args: { where: { billingEntityId: unknown } }) =>
       Promise.resolve(args.where.billingEntityId === null ? global : null),
     );
-    const prisma = { mailConfiguration: { findFirst } };
+    const prisma = { mailConfiguration: { findFirst }, auditEvent: { findFirst: jest.fn(() => Promise.resolve(null)) } };
     const config = { get: () => 'test' };
     const service = new MailConfigurationResolverService(prisma as never, config as never, fakeClock());
 
@@ -83,7 +83,7 @@ describe('MailConfigurationResolverService', () => {
 
   it('reports NO_CONFIGURATION when neither an override nor GLOBAL exists', async () => {
     const findFirst = jest.fn(() => Promise.resolve(null));
-    const prisma = { mailConfiguration: { findFirst } };
+    const prisma = { mailConfiguration: { findFirst }, auditEvent: { findFirst: jest.fn(() => Promise.resolve(null)) } };
     const config = { get: () => 'test' };
     const service = new MailConfigurationResolverService(prisma as never, config as never, fakeClock());
 
@@ -95,7 +95,7 @@ describe('MailConfigurationResolverService', () => {
   it('fails closed on an environment mismatch (PRODUCTION config, non-production process)', async () => {
     const override = makeConfig({ billingEntityId: 'be-1', enabled: true, environment: 'PRODUCTION' });
     const findFirst = jest.fn(() => Promise.resolve(override));
-    const prisma = { mailConfiguration: { findFirst } };
+    const prisma = { mailConfiguration: { findFirst }, auditEvent: { findFirst: jest.fn(() => Promise.resolve(null)) } };
     const config = { get: () => 'development' };
     const service = new MailConfigurationResolverService(prisma as never, config as never, fakeClock());
 
@@ -138,7 +138,7 @@ describe('MailConfigurationResolverService', () => {
       const findFirst = jest.fn((args: { where: { billingEntityId: unknown } }) =>
         Promise.resolve(args.where.billingEntityId === null ? global : null),
       );
-      const prisma = { mailConfiguration: { findFirst } };
+      const prisma = { mailConfiguration: { findFirst }, auditEvent: { findFirst: jest.fn(() => Promise.resolve(null)) } };
       const service = new MailConfigurationResolverService(prisma as never, { get: () => 'test' } as never, fakeClock());
 
       expect(await service.resolveForOutbound('be-1')).toEqual({ usable: false, reason: 'OUTBOUND_SEND_DISABLED' });
@@ -149,7 +149,7 @@ describe('MailConfigurationResolverService', () => {
       const findFirst = jest.fn((args: { where: { billingEntityId: unknown } }) =>
         Promise.resolve(args.where.billingEntityId === null ? global : null),
       );
-      const prisma = { mailConfiguration: { findFirst } };
+      const prisma = { mailConfiguration: { findFirst }, auditEvent: { findFirst: jest.fn(() => Promise.resolve(null)) } };
       const service = new MailConfigurationResolverService(prisma as never, { get: () => 'test' } as never, fakeClock());
 
       expect(await service.resolveForOutbound('be-1')).toEqual({
@@ -163,7 +163,7 @@ describe('MailConfigurationResolverService', () => {
       const findFirst = jest.fn((args: { where: { billingEntityId: unknown } }) =>
         Promise.resolve(args.where.billingEntityId === null ? global : null),
       );
-      const prisma = { mailConfiguration: { findFirst } };
+      const prisma = { mailConfiguration: { findFirst }, auditEvent: { findFirst: jest.fn(() => Promise.resolve(null)) } };
       const service = new MailConfigurationResolverService(prisma as never, { get: () => 'test' } as never, fakeClock(NOW));
 
       expect(await service.resolveForOutbound('be-1')).toEqual({
@@ -177,7 +177,7 @@ describe('MailConfigurationResolverService', () => {
       const findFirst = jest.fn((args: { where: { billingEntityId: unknown } }) =>
         Promise.resolve(args.where.billingEntityId === null ? global : null),
       );
-      const prisma = { mailConfiguration: { findFirst } };
+      const prisma = { mailConfiguration: { findFirst }, auditEvent: { findFirst: jest.fn(() => Promise.resolve(null)) } };
       const service = new MailConfigurationResolverService(prisma as never, { get: () => 'test' } as never, fakeClock(NOW));
 
       expect(await service.resolveForOutbound('be-1')).toEqual({ usable: true, config: global });
@@ -215,4 +215,12 @@ describe('R6 strict issuer mailbox resolution', () => {
       expect(await service.resolveIssuerPinned(makeConfig({ billingEntityId }) as never, 'be-1')).toEqual({ usable: false, reason: 'PINNED_CONFIGURATION_ISSUER_MISMATCH' });
     }
   });
+});
+
+it('never falls back to GLOBAL for an issuer whose dedicated mailbox was removed', async () => {
+  const findFirst = jest.fn(() => Promise.resolve(null));
+  const auditFindFirst = jest.fn(() => Promise.resolve({ id: 'deleted-override' }));
+  const service = new MailConfigurationResolverService({ mailConfiguration: { findFirst }, auditEvent: { findFirst: auditFindFirst } } as never, { get: () => 'test' } as never, fakeClock());
+  expect(await service.resolveForOutbound('be-1')).toEqual({ usable: false, reason: 'ISSUER_MAILBOX_REQUIRED' });
+  expect(findFirst).toHaveBeenCalledTimes(1);
 });

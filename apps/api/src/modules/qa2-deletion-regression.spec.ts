@@ -182,18 +182,22 @@ describe('QA2 expanded ADMIN local deletion', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'customer.contact_deleted' }), tx);
   });
 
-  it('preserves an issuer numbering history even after its customers and invoices have been deleted', async () => {
+  it('deletes an otherwise independent issuer and retains allocated numbering history', async () => {
     const tx = {
       $queryRaw: query([]),
-      billingEntity: { findUnique: query({ id: 'i', _count: { customers: 0 }, lastInvoiceCounter: 0n }), delete: result() },
+      billingEntity: { findUnique: query({ id: 'i', code: 'NS', customerCodePrefix: 'NS', name: 'Issuer', _count: { customers: 0 }, lastInvoiceCounter: 22n }), delete: result() },
       invoice: { count: query(0) }, mailConfiguration: { count: query(0) },
       joFotaraConnection: { count: query(0) }, legacyImportRow: { count: query(0) },
-      customerCodeSequence: { findUnique: query({ lastValue: 10 }) }, invoiceSequence: { count: query(0) },
+      customerCodeSequence: { findUnique: query({ lastValue: 10 }), deleteMany: result() },
+      invoiceSequence: { findMany: query([{ year: 2026, lastValue: 22 }]), deleteMany: result() },
+      invoiceBrandingProfile: { deleteMany: result() }, invoiceBrandingAsset: { deleteMany: result() },
     };
     const { audit, prisma } = harness(tx);
     const service = new BillingEntitiesService(prisma as never, audit as never, {} as never);
-    await expect(service.remove('i', actor)).rejects.toBeInstanceOf(ConflictException);
-    expect(tx.billingEntity.delete).not.toHaveBeenCalled();
+    await expect(service.remove('i', actor)).resolves.toEqual({ id: 'i', deleted: true });
+    expect(tx.billingEntity.delete).toHaveBeenCalledWith({ where: { id: 'i' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ subjectType: 'CustomerCodePrefix', subjectId: 'NS', metadata: expect.objectContaining({ lastValue: 10 }) }), tx);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ subjectType: 'BillingEntityCode', subjectId: 'NS', metadata: expect.objectContaining({ invoiceCounter: '22', years: [{ year: 2026, lastValue: 22 }] }) }), tx);
   });
 
   it('preserves a JoFotara connection required for an uncertain external attempt', async () => {
@@ -221,16 +225,19 @@ describe('QA2 expanded ADMIN local deletion', () => {
       metadata: { historicalSubmissions: 2, selectedInvoices: 3 } }), tx);
   });
 
-  it('does not delete an issuer mailbox when doing so would route to the enabled global mailbox', async () => {
+  it('deletes an independent issuer mailbox without enabling global fallback', async () => {
     const tx = {
       $queryRaw: query([]), mailConfiguration: {
-        findUnique: query({ id: 'm', billingEntityId: 'issuer', enabled: false, inboundSyncEnabled: false, outboundSendEnabled: false }),
-        findFirst: query({ id: 'global' }), delete: result(),
-      },
+        findUnique: query({ id: 'm', billingEntityId: 'issuer', scopeKey: 'BILLING_ENTITY:issuer', enabled: false,
+          inboundSyncEnabled: false, outboundSendEnabled: false, lastSyncUidValidity: null, lastSyncUid: null, lastSyncedAt: null,
+          _count: { threads: 0, emailMessages: 0, operatorReplyOutbox: 0, evidenceFolderCheckpoints: 0, providerEvidenceBindings: 0, dsnFollowUps: 0, dsnReviews: 0 } }),
+        delete: result(),
+      }, integrationHealthEvent: { deleteMany: result() },
     };
     const { audit, prisma } = harness(tx);
     const service = new MailSettingsService(prisma as never, {} as never, audit as never, {} as never, {} as never, {} as never, {} as never);
-    await expect(service.remove('m', actor)).rejects.toBeInstanceOf(ConflictException);
-    expect(tx.mailConfiguration.delete).not.toHaveBeenCalled();
+    await expect(service.remove('m', actor)).resolves.toEqual({ id: 'm', deleted: true });
+    expect(tx.mailConfiguration.delete).toHaveBeenCalledWith({ where: { id: 'm' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ subjectType: 'MailIssuerScope', subjectId: 'issuer', eventKey: 'settings.mail.issuer_override_deleted' }), tx);
   });
 });

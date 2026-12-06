@@ -25,7 +25,13 @@ const prisma = new PrismaClient({
 
 async function main(): Promise<void> {
   await prisma.$transaction(async (tx) => {
+    const deletedIssuers = await tx.auditEvent.findMany({ where: { eventKey: 'billing_entity.deleted', subjectType: 'BillingEntity' }, select: { oldState: true } });
+    const deletedIssuerCodes = new Set(deletedIssuers.flatMap(event => {
+      const value = event.oldState;
+      return value && typeof value === 'object' && !Array.isArray(value) && typeof value.code === 'string' ? [value.code.toUpperCase()] : [];
+    }));
     for (const entity of billingEntitySeeds) {
+      if (deletedIssuerCodes.has(entity.code.toUpperCase())) continue;
       await tx.billingEntity.upsert({
         where: { code: entity.code },
         update: { ...entity, active: true },

@@ -270,14 +270,17 @@ export class MailSettingsService {
         if (record.enabled && (record.inboundSyncEnabled || record.outboundSendEnabled)) {
           throw new ConflictException('Turn off sending and synchronization before deleting this mailbox configuration.');
         }
-        if (record.billingEntityId && await tx.mailConfiguration.findFirst({ where: { billingEntityId: null, enabled: true }, select: { id: true } })) {
-          throw new ConflictException('Removing this issuer mailbox would allow fallback to the enabled global mailbox. Keep the issuer mailbox disabled or disable the global mailbox first.');
-        }
         if (record.lastSyncUidValidity !== null || record.lastSyncUid !== null || record.lastSyncedAt !== null ||
             Object.values(record._count).some(count => count > 0)) {
           throw new ConflictException('This mailbox contains message history or synchronization evidence. Keep it disabled to preserve that history.');
         }
         const health = await tx.integrationHealthEvent.deleteMany({ where: { mailConfigurationId: id } });
+        // Even legacy callers must not route this issuer through GLOBAL after deletion.
+        if (record.billingEntityId) await this.audit.record({
+          actorType: ActorType.USER, actorId: context.actorId, eventKey: 'settings.mail.issuer_override_deleted',
+          subjectType: 'MailIssuerScope', subjectId: record.billingEntityId,
+          metadata: { deletedMailboxId: id }, newState: { dedicatedMailboxRequired: true }, ipAddress: context.ipAddress,
+        }, tx);
         await tx.mailConfiguration.delete({ where: { id } });
         await this.audit.record({
           actorType: ActorType.USER, actorId: context.actorId, eventKey: 'settings.mail.deleted',

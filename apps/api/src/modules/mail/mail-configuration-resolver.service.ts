@@ -65,6 +65,10 @@ export class MailConfigurationResolverService {
     }
 
     if (options.requireIssuerMailbox) return { usable: false, reason: 'ISSUER_MAILBOX_REQUIRED' };
+    const deletedOverride = await this.prisma.auditEvent.findFirst({ where: {
+      subjectType: 'MailIssuerScope', subjectId: billingEntityId, eventKey: 'settings.mail.issuer_override_deleted',
+    }, select: { id: true } });
+    if (deletedOverride) return { usable: false, reason: 'ISSUER_MAILBOX_REQUIRED' };
     const global = await this.prisma.mailConfiguration.findFirst({
       where: { billingEntityId: null },
     });
