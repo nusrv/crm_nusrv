@@ -963,6 +963,7 @@ export class LegacyImportService {
           reused: true,
         };
       }
+      if (row.billingEntityId === null) throw new BadRequestException('Select an existing issuer before approval.');
       if (row.status !== LegacyImportRowStatus.READY_FOR_APPROVAL) {
         throw new BadRequestException('The staged row must be validated before approval.');
       }

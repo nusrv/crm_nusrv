@@ -254,7 +254,6 @@ model BillingEntity {
   legalNameAr            String?                 @map("legal_name_ar") @db.VarChar(500)
   countryCode            String?                 @map("country_code") @db.VarChar(2)
   invoiceBranding        InvoiceBrandingProfile?
-  brandingAssets         InvoiceBrandingAsset[]
   id                     String                  @id @default(uuid()) @db.VarChar(36)
   name                   String
   code                   String                  @unique
@@ -1564,7 +1563,10 @@ model Invoice {
   issuerLogoAsset            InvoiceBrandingAsset? @relation(fields: [issuerLogoAssetId], references: [id], onDelete: Restrict)
   id                         String                @id @default(uuid()) @db.VarChar(36)
   customerId                 String?                @map("customer_id") @db.VarChar(36)
+  // Original issuer identity remains immutable even after removal of its live configuration.
   billingEntityId            String                @map("billing_entity_id") @db.VarChar(36)
+  billingEntityLiveId        String?               @map("billing_entity_live_id") @db.VarChar(36)
+  issuerTypeSnapshot         IssuerType            @default(COMPANY) @map("issuer_type_snapshot")
   sourceSubscriptionId       String?                @map("source_subscription_id") @db.VarChar(36)
   status                     InvoiceStatus         @default(DRAFT)
   internalReference          String                @unique @map("internal_reference") @db.VarChar(80)
@@ -1635,7 +1637,7 @@ model Invoice {
   createdAt          DateTime      @default(now()) @map("created_at")
   updatedAt          DateTime      @updatedAt @map("updated_at")
   customer           Customer?      @relation(fields: [customerId], references: [id], onDelete: Restrict, map: "invoices_customer_fkey")
-  billingEntity      BillingEntity @relation(fields: [billingEntityId], references: [id], onDelete: Restrict, map: "invoices_billing_entity_fkey")
+  billingEntity      BillingEntity? @relation(fields: [billingEntityLiveId], references: [id], onDelete: Restrict, map: "invoices_billing_entity_live_fkey")
   sourceSubscription Subscription?  @relation("InvoiceSourceSubscription", fields: [sourceSubscriptionId], references: [id], onDelete: Restrict, map: "invoices_source_subscription_fkey")
   lines              InvoiceLine[]
 
@@ -1644,6 +1646,7 @@ model Invoice {
   @@index([status, invoiceDate])
   @@index([customerId, invoiceDate], map: "invoices_customer_invoice_date_idx")
   @@index([billingEntityId, invoiceDate], map: "invoices_entity_invoice_date_idx")
+  @@index([billingEntityLiveId], map: "invoices_billing_entity_live_idx")
   @@index([sourceSubscriptionId, periodStart, periodEnd], map: "invoices_subscription_period_idx")
   @@map("invoices")
 }
@@ -1756,7 +1759,6 @@ model InvoiceBrandingAsset {
   mimeType        String                   @map("mime_type") @db.VarChar(30)
   bytes           Bytes                    @db.MediumBlob
   createdAt       DateTime                 @default(now()) @map("created_at")
-  billingEntity   BillingEntity            @relation(fields: [billingEntityId], references: [id], onDelete: Restrict)
   profiles        InvoiceBrandingProfile[]
   invoices        Invoice[]
 

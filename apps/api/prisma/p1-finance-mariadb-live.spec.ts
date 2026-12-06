@@ -51,6 +51,7 @@ liveDescribe('P1 actual MariaDB receipt constraints and effective balances (disp
     const row = await prisma.invoice.create({
       data: {
         billingEntityId: issuerId,
+        billingEntityLiveId: issuerId,
         status: InvoiceStatus.FAWTARA_ACCEPTED,
         internalReference: `P1CI-${randomUUID()}`,
         invoiceDate,

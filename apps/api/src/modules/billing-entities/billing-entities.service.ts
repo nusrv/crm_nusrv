@@ -133,16 +133,26 @@ export class BillingEntitiesService {
         await tx.$queryRaw`SELECT id FROM billing_entities WHERE id = ${id} FOR UPDATE`;
         const record = await tx.billingEntity.findUnique({ where: { id }, select: { ...safeSelect, lastInvoiceCounter: true } });
         if (!record) throw new NotFoundException('Billing entity not found.');
-        if (record._count.customers || await tx.invoice.count({ where: { billingEntityId: id } })) {
-          throw new ConflictException('This issuer has customers or invoices. Delete or reassign those records separately first.');
+        if (record._count.customers) {
+          throw new ConflictException('Reassign customers before deleting their issuer. Their subscriptions and invoices must remain independent.');
         }
+        const pending = await tx.invoice.count({ where: { billingEntityLiveId: id, OR: [
+          { submissionLock: { not: null } }, { submissions: { some: { outcome: { in: ['PENDING', 'UNKNOWN'] } } } },
+        ] } });
+        if (pending) throw new ConflictException('Review pending or uncertain invoice submissions before deleting the issuer.');
         if (await tx.mailConfiguration.count({ where: { billingEntityId: id } }) ||
             await tx.joFotaraConnection.count({ where: { billingEntityId: id } })) {
           throw new ConflictException('Remove this issuer’s mail and invoicing connections first.');
         }
-        if (await tx.legacyImportRow.count({ where: { billingEntityId: id } })) {
-          throw new ConflictException('This issuer is referenced by import history.');
+        const readyRows = await tx.legacyImportRow.findMany({ where: { billingEntityId: id, status: 'READY_FOR_APPROVAL' }, select: { id: true, batchId: true } });
+        if (readyRows.length) {
+          await tx.legacyImportRow.updateMany({ where: { id: { in: readyRows.map(row => row.id) }, status: 'READY_FOR_APPROVAL' }, data: {
+            status: 'REQUIRES_MANUAL_REVIEW', validationStatus: 'INVALID', manualReviewReason: 'Select an existing issuer before approval.',
+            validationIssues: ['The mapped issuer was deleted. Select an existing issuer before approval.'],
+          } });
+          await tx.legacyImportBatch.updateMany({ where: { id: { in: [...new Set(readyRows.map(row => row.batchId))] } }, data: { status: 'IN_REVIEW' } });
         }
+        const imports = await tx.legacyImportRow.updateMany({ where: { billingEntityId: id }, data: { billingEntityId: null } });
         const sequence = await tx.customerCodeSequence.findUnique({ where: { billingEntityId: id } });
         const years = await tx.invoiceSequence.findMany({ where: { billingEntityId: id }, select: { year: true, lastValue: true } });
         // The append-only numbering history survives issuer deletion, separately keyed by
@@ -155,8 +165,10 @@ export class BillingEntitiesService {
           eventKey: 'billing_entity.numbering_retired', subjectType: 'BillingEntityCode',
           subjectId: record.code.toUpperCase(), metadata: { invoiceCounter: record.lastInvoiceCounter.toString(), years, originalIssuerId: id },
           ipAddress: context.ipAddress }, tx);
+        const invoices = await tx.invoice.updateMany({ where: { billingEntityLiveId: id }, data: { billingEntityLiveId: null, revision: { increment: 1 } } });
         await tx.invoiceBrandingProfile.deleteMany({ where: { billingEntityId: id } });
-        await tx.invoiceBrandingAsset.deleteMany({ where: { billingEntityId: id } });
+        // Immutable assets keep their original issuer ID and remain available to invoice/receipt snapshots.
+        // Do not erase branding bytes referenced by historical receipt revisions.
         await tx.invoiceSequence.deleteMany({ where: { billingEntityId: id } });
         await tx.customerCodeSequence.deleteMany({ where: { billingEntityId: id } });
         await tx.billingEntity.delete({ where: { id } });
@@ -165,6 +177,7 @@ export class BillingEntitiesService {
           actorType: ActorType.USER, actorId: context.actorId, eventKey: 'billing_entity.deleted',
           subjectType: 'BillingEntity', subjectId: id,
           oldState: { id, code: record.code, name: record.name, customerCodePrefix: record.customerCodePrefix }, newState: { deleted: true },
+          metadata: { detachedInvoices: invoices.count, detachedImportRows: imports.count, importRowsReturnedToReview: readyRows.length },
           ipAddress: context.ipAddress,
         }, tx);
         return { id, deleted: true };

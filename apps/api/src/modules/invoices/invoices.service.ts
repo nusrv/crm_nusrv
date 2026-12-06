@@ -222,6 +222,8 @@ export class InvoicesService {
           data: {
             customerId: subscription.customerId,
             billingEntityId: billingEntity.id,
+            billingEntityLiveId: billingEntity.id,
+            issuerTypeSnapshot: currentIssuer.issuerType,
             sourceSubscriptionId: subscription.id,
             ...(renewalCaseId ? { sourceRenewalCaseId: renewalCaseId } : {}),
             internalReference,
@@ -345,6 +347,8 @@ export class InvoicesService {
           data: {
             customerId: customer?.id,
             billingEntityId: issuer.id,
+            billingEntityLiveId: issuer.id,
+            issuerTypeSnapshot: issuer.issuerType,
             internalReference: `${issuer.code}-INV-${sequence.year}-${String(sequence.lastValue).padStart(6, '0')}`,
             invoiceCounter: issuer.lastInvoiceCounter,
             invoiceDate,
@@ -415,7 +419,7 @@ export class InvoicesService {
     if (input.presentationVisibility) {
       const parsed = visibilitySchema.safeParse(input.presentationVisibility);
       if (!parsed.success) throw new BadRequestException('Invalid presentation visibility fields.');
-      presentation = { ...(presentation ?? snapshotPresentation({ issuerType: oldState.billingEntity.issuerType })), visibility: parsed.data };
+      presentation = { ...(presentation ?? snapshotPresentation({ issuerType: oldState.billingEntity?.issuerType ?? oldState.issuerTypeSnapshot })), visibility: parsed.data };
       // Preserve the existing immutable logo reference; overrides cannot select another issuer/asset.
       presentation.logoAssetId = oldState.issuerLogoAssetId ?? null;
       if (!oldState.issuerPresentationSnapshot && oldState.issuerCodeSnapshot === 'NEW_SERVE_LOCAL')
@@ -640,8 +644,8 @@ export class InvoicesService {
   async preflight(id: string) {
     const invoice = await this.requireInvoice(id);
     const result = this.preflightService.validate(invoice);
-    result.checks.push({ code: 'BILLING_ENTITY', label: 'Legal issuer', status: invoice.billingEntity.active ? 'PASS' : 'FAIL', blocking: true, message: 'An active legal issuer is required.' });
-    result.valid = result.valid && invoice.billingEntity.active;
+    result.checks.push({ code: 'BILLING_ENTITY', label: 'Legal issuer', status: invoice.billingEntity?.active === true ? 'PASS' : 'FAIL', blocking: true, message: 'An active legal issuer is required.' });
+    result.valid = result.valid && invoice.billingEntity?.active === true;
     result.scopeNote = 'Manual official issue: invoice snapshot and arithmetic readiness. JoFotara API credentials are not required. No network request is performed.';
     return result;
   }
@@ -724,11 +728,11 @@ export class InvoicesService {
       'Only a READY_FOR_FAWTARA invoice can be officialized.',
     );
     const preflight = this.preflightService.validate(oldState);
-    if (!preflight.valid || !oldState.billingEntity.active) {
+    if (!preflight.valid || !oldState.billingEntity?.active) {
       throw new BadRequestException({ message: 'Invoice and issuer details must pass preflight.', preflight });
     }
     const presentation = readIssuerPresentation(oldState.issuerPresentationSnapshot) ??
-      snapshotPresentation({ issuerType: oldState.billingEntity.issuerType });
+      snapshotPresentation({ issuerType: oldState.billingEntity?.issuerType ?? oldState.issuerTypeSnapshot });
     const discrepancies = this.officialDiscrepancies(oldState, officialValues);
 
     try {
@@ -1127,6 +1131,8 @@ export class InvoicesService {
     });
     return {
       ...invoice,
+      billingEntity: invoice.billingEntity ?? { id: invoice.billingEntityId, code: invoice.issuerCodeSnapshot,
+        name: invoice.issuerLegalNameSnapshot, active: false, issuerType: invoice.issuerTypeSnapshot },
       invoiceCounter: invoice.invoiceCounter?.toString() ?? null,
       effectiveCurrencyCode: invoice.officialCurrencyCode ?? invoice.currencyCode,
       effectiveSubtotal: invoice.officialSubtotal ?? invoice.subtotal,

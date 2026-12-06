@@ -182,20 +182,23 @@ describe('QA2 expanded ADMIN local deletion', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'customer.contact_deleted' }), tx);
   });
 
-  it('deletes an otherwise independent issuer and retains allocated numbering history', async () => {
+  it('deletes an issuer with historical invoices and import rows while retaining allocated numbering history', async () => {
     const tx = {
       $queryRaw: query([]),
       billingEntity: { findUnique: query({ id: 'i', code: 'NS', customerCodePrefix: 'NS', name: 'Issuer', _count: { customers: 0 }, lastInvoiceCounter: 22n }), delete: result() },
-      invoice: { count: query(0) }, mailConfiguration: { count: query(0) },
-      joFotaraConnection: { count: query(0) }, legacyImportRow: { count: query(0) },
+      invoice: { count: query(0), updateMany: result(2) }, mailConfiguration: { count: query(0) },
+      joFotaraConnection: { count: query(0) }, legacyImportRow: { findMany: query([{ id: 'ready', batchId: 'batch' }]), updateMany: result(1) },
+      legacyImportBatch: { updateMany: result(1) },
       customerCodeSequence: { findUnique: query({ lastValue: 10 }), deleteMany: result() },
       invoiceSequence: { findMany: query([{ year: 2026, lastValue: 22 }]), deleteMany: result() },
-      invoiceBrandingProfile: { deleteMany: result() }, invoiceBrandingAsset: { deleteMany: result() },
+      invoiceBrandingProfile: { deleteMany: result() },
     };
     const { audit, prisma } = harness(tx);
     const service = new BillingEntitiesService(prisma as never, audit as never, {} as never);
     await expect(service.remove('i', actor)).resolves.toEqual({ id: 'i', deleted: true });
     expect(tx.billingEntity.delete).toHaveBeenCalledWith({ where: { id: 'i' } });
+    expect(tx.invoice.updateMany).toHaveBeenCalledWith({ where: { billingEntityLiveId: 'i' }, data: { billingEntityLiveId: null, revision: { increment: 1 } } });
+    expect(tx.legacyImportRow.updateMany).toHaveBeenCalledWith({ where: { billingEntityId: 'i' }, data: { billingEntityId: null } });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ subjectType: 'CustomerCodePrefix', subjectId: 'NS', metadata: expect.objectContaining({ lastValue: 10 }) }), tx);
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ subjectType: 'BillingEntityCode', subjectId: 'NS', metadata: expect.objectContaining({ invoiceCounter: '22', years: [{ year: 2026, lastValue: 22 }] }) }), tx);
   });
