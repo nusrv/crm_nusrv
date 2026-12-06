@@ -25,6 +25,7 @@ import {
 import { MailHealthService } from './mail-health.service';
 import { hasRecordedSmtpAcceptance } from './outbound-resend-policy';
 import { generateStableMessageId } from './mail-message-id.util';
+import { sameOutboundConnection } from './mailbox-issuer-policy';
 import { MAIL_TRANSPORT, type MailTransport } from './mail-transport';
 import { MailThreadResolutionService } from './mail-thread-resolution.service';
 import { STALE_PROCESSING_LEASE_MS } from './mail-timing.constants';
@@ -174,9 +175,9 @@ export class MailOutboundService {
       if (final.kind !== 'eligible') {
         return await this.resolveNonEligible(outboxId, freshRow, final, leaseToken);
       }
-      if (final.recipient !== currentRecipient || final.mailConfiguration.id !== materialized.mailConfiguration.id ||
+      if (final.recipient !== currentRecipient || !sameOutboundConnection(final.mailConfiguration, materialized.mailConfiguration) ||
           JSON.stringify(final.ccAddresses) !== JSON.stringify(ccAddresses)) {
-        return 'conflict';
+        return await this.deferToQueued(outboxId, 'mail_configuration_unusable:MAILBOX_CHANGED_BEFORE_ATTEMPT', leaseToken) ? 'deferred' : 'conflict';
       }
 
       return await dispatchSmtp(
@@ -288,6 +289,7 @@ export class MailOutboundService {
   }
 
   private async evaluateEligibility(row: OutboxContext, now: Date): Promise<EligibilityResult> {
+    if (row.subscription.customerId !== row.customerId || row.renewalCase.subscriptionId !== row.subscriptionId) return { kind: 'cancel', reason: 'outbox_customer_subscription_case_mismatch' };
     if (row.audience === ReminderAudience.CUSTOMER &&
         (!row.manualApprovedBy || row.auditEvent.actorId !== row.manualApprovedBy ||
           row.auditEvent.eventKey !== (row.resendOfId ? 'renewal.reminder.resend_authorized' : 'renewal.reminder.human_send') ||
@@ -468,7 +470,8 @@ export class MailOutboundService {
       const existing = await this.prisma.emailMessage.findUniqueOrThrow({
         where: { id: row.emailMessageId },
       });
-      if (existing.mailConfigurationId !== mailConfiguration.id || existing.customerId !== row.customerId || existing.renewalCaseId !== row.renewalCaseId ||
+      if (existing.mailConfigurationId !== mailConfiguration.id || existing.customerId !== row.customerId || existing.renewalCaseId !== row.renewalCaseId || existing.fromAddress !== mailConfiguration.fromAddress ||
+          !Array.isArray(existing.toAddressesJson) || existing.toAddressesJson.length !== 1 || existing.toAddressesJson[0] !== recipient ||
           JSON.stringify(storedCcAddresses(existing.ccAddressesJson, recipient)) !== JSON.stringify(ccAddresses)) {
         throw new PinnedMailboxConflictError();
       }

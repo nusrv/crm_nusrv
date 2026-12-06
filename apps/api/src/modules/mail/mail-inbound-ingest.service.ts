@@ -1,4 +1,4 @@
-import { conflictingMailbox } from './mailbox-issuer-policy';
+import { conflictingMailbox, sameInboundConnection, hasMailboxConflict } from './mailbox-issuer-policy';
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../database/prisma.service';
@@ -122,9 +122,9 @@ export class MailInboundIngestService {
     // IMAP_SYNC_ENABLED is deprecated/parsed-only (see environment.ts) and is never read here —
     // it duplicated this same authority as a hidden, invisible-to-Settings global switch.
     const enabledConfigs = await this.prisma.mailConfiguration.findMany({
-      where: { enabled: true, inboundSyncEnabled: true },
+      where: { enabled: true, OR: [{ inboundSyncEnabled: true }, { outboundSendEnabled: true }] },
     });
-    const configs = enabledConfigs.filter((row) => isMailConfigEnvironmentAllowed(row.environment, nodeEnv));
+    const configs = enabledConfigs.filter((row) => row.inboundSyncEnabled && isMailConfigEnvironmentAllowed(row.environment, nodeEnv));
 
     for (const mailConfiguration of configs) {
       if (conflictingMailbox(mailConfiguration, enabledConfigs)) {
@@ -217,7 +217,7 @@ export class MailInboundIngestService {
         // ingested) advances the cursor exactly like a successful insert — the UID was still
         // successfully HANDLED.
         const advanced = await this.prisma.mailConfiguration.updateMany({
-          where: { id: mailConfiguration.id, lastSyncUidValidity: uidValidity, lastSyncUid: expectedCursor },
+          where: { id: mailConfiguration.id, enabled: true, inboundSyncEnabled: true, scopeKey: mailConfiguration.scopeKey, environment: mailConfiguration.environment, imapHost: mailConfiguration.imapHost, imapPort: mailConfiguration.imapPort, imapSecure: mailConfiguration.imapSecure, imapUsername: mailConfiguration.imapUsername, imapCredentialsCiphertext: mailConfiguration.imapCredentialsCiphertext, imapFolder: mailConfiguration.imapFolder, lastSyncUidValidity: uidValidity, lastSyncUid: expectedCursor },
           data: { lastSyncUid: message.uid, lastSyncedAt: this.clock.now() },
         });
 
@@ -314,7 +314,7 @@ export class MailInboundIngestService {
     // historical backfill. uidNext - 1 may be 0 for a genuinely empty mailbox.
     const baselineUid = state.uidNext > 0n ? state.uidNext - 1n : 0n;
     const won = await this.prisma.mailConfiguration.updateMany({
-      where: { id: mailConfiguration.id, lastSyncUidValidity: null, lastSyncUid: null },
+      where: { id: mailConfiguration.id, enabled: true, inboundSyncEnabled: true, scopeKey: mailConfiguration.scopeKey, environment: mailConfiguration.environment, imapHost: mailConfiguration.imapHost, imapPort: mailConfiguration.imapPort, imapSecure: mailConfiguration.imapSecure, imapUsername: mailConfiguration.imapUsername, imapCredentialsCiphertext: mailConfiguration.imapCredentialsCiphertext, imapFolder: mailConfiguration.imapFolder, lastSyncUidValidity: null, lastSyncUid: null },
       data: { lastSyncUidValidity: state.uidValidity, lastSyncUid: baselineUid, lastSyncedAt: this.clock.now() },
     });
 
@@ -411,12 +411,7 @@ export class MailInboundIngestService {
       return this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM mail_configurations WHERE id = ${mailConfiguration.id} FOR UPDATE`;
         const current = await tx.mailConfiguration.findUnique({ where: { id: mailConfiguration.id } });
-        if (!current || !current.enabled || !current.inboundSyncEnabled ||
-            current.scopeKey !== mailConfiguration.scopeKey || current.environment !== mailConfiguration.environment ||
-            current.imapHost !== mailConfiguration.imapHost || current.imapPort !== mailConfiguration.imapPort ||
-            current.imapSecure !== mailConfiguration.imapSecure || current.imapUsername !== mailConfiguration.imapUsername ||
-            current.imapCredentialsCiphertext !== mailConfiguration.imapCredentialsCiphertext ||
-            current.imapFolder !== mailConfiguration.imapFolder || current.lastSyncUidValidity !== uidValidity) {
+        if (!current || !current.enabled || !current.inboundSyncEnabled || !sameInboundConnection(current, mailConfiguration) || current.lastSyncUidValidity !== uidValidity || await hasMailboxConflict(tx, current)) {
           throw new Error('Mailbox changed during report capture.');
         }
         const existing = await tx.mailDsnReview.findUnique({ where: { identityKey } });
@@ -447,6 +442,9 @@ export class MailInboundIngestService {
 
     try {
       const transactionResult = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM mail_configurations WHERE id = ${mailConfiguration.id} FOR UPDATE`;
+        const current = await tx.mailConfiguration.findUnique({ where: { id: mailConfiguration.id } });
+        if (!current || !current.enabled || !current.inboundSyncEnabled || !sameInboundConnection(current, mailConfiguration) || current.lastSyncUidValidity !== uidValidity || await hasMailboxConflict(tx, current)) throw new Error('Mailbox changed or conflicts during message ingestion.');
         const correlation = await this.correlation.correlate(tx, {
           mailConfigurationId: mailConfiguration.id,
           mailboxBillingEntityId: mailConfiguration.billingEntityId,

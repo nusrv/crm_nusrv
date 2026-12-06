@@ -21,3 +21,21 @@ export async function hasMailboxConflict(db: Pick<Prisma.TransactionClient, 'mai
 export function isIssuerMailbox(config: Pick<MailConfiguration, 'billingEntityId'>, issuerId: string): boolean {
   return Boolean(issuerId && config.billingEntityId === issuerId);
 }
+
+/** A configured identity is pinned once used; credentials can rotate, identities cannot. */
+export function sameMailboxIdentity(a: MailConfiguration, b: MailConfiguration): boolean {
+  return a.id === b.id && a.billingEntityId === b.billingEntityId && a.scopeKey === b.scopeKey &&
+    a.environment === b.environment && key(a.smtpHost) === key(b.smtpHost) && a.smtpPort === b.smtpPort &&
+    a.smtpSecure === b.smtpSecure && key(a.smtpUsername) === key(b.smtpUsername) && key(a.fromAddress) === key(b.fromAddress) &&
+    key(a.imapHost) === key(b.imapHost) && a.imapPort === b.imapPort && a.imapSecure === b.imapSecure &&
+    key(a.imapUsername) === key(b.imapUsername) && a.imapFolder === b.imapFolder;
+}
+export function sameOutboundConnection(a: MailConfiguration, b: MailConfiguration): boolean {
+  return sameMailboxIdentity(a, b) && a.enabled === b.enabled && a.outboundSendEnabled === b.outboundSendEnabled &&
+    a.smtpCredentialsCiphertext === b.smtpCredentialsCiphertext && a.fromName === b.fromName &&
+    a.outboundSendCutoverAt?.getTime() === b.outboundSendCutoverAt?.getTime();
+}
+export function sameInboundConnection(a: MailConfiguration, b: MailConfiguration): boolean {
+  return sameMailboxIdentity(a, b) && a.enabled === b.enabled && a.inboundSyncEnabled === b.inboundSyncEnabled &&
+    a.imapCredentialsCiphertext === b.imapCredentialsCiphertext;
+}

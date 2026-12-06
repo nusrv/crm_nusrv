@@ -8,6 +8,7 @@ import { ActorType, CommunicationOutboxStatus, HealthStatus } from '../../genera
 import { CustomerEmailResolutionService } from '../customers/customer-email-resolution.service';
 import { MailConfigurationResolverService } from '../mail/mail-configuration-resolver.service';
 import { MailHealthService } from '../mail/mail-health.service';
+import { sameOutboundConnection } from '../mail/mailbox-issuer-policy';
 import { hasRecordedSmtpAcceptance } from '../mail/outbound-resend-policy';
 import { MAIL_TRANSPORT, type MailTransport } from '../mail/mail-transport';
 import { STALE_PROCESSING_LEASE_MS } from '../mail/mail-timing.constants';
@@ -150,6 +151,12 @@ export class OperatorReplyOutboundService {
         if (rebound === 'conflict') return 'conflict';
       }
 
+      const fresh = await this.loadContext(outboxId);
+      const final = await this.evaluateEligibility(fresh);
+      if (final.kind !== 'eligible') return this.resolveNonEligible(outboxId, final, leaseToken);
+      if (final.recipientChanged || final.recipient !== currentRecipient || !sameOutboundConnection(final.mailConfiguration, eligibility.mailConfiguration)) {
+        return this.resolveNonEligible(outboxId, { kind: 'defer', reason: 'mail_configuration_unusable:MAILBOX_CHANGED_BEFORE_ATTEMPT' }, leaseToken);
+      }
       return await dispatchSmtp(
         () => this.markAttempt(outboxId, leaseToken, {
           messageId: row.emailMessage.externalMessageId ?? row.emailMessage.id,
@@ -254,6 +261,7 @@ export class OperatorReplyOutboundService {
       customer.billingEntityId, { checkCutover: false },
     );
     if (!configResolution.usable) return { kind: 'defer', reason: `mail_configuration_unusable:${configResolution.reason}` };
+    if (row.emailMessage.mailConfigurationId !== row.mailConfigurationId || row.emailMessage.threadId !== row.threadId || row.emailMessage.customerId !== row.thread.customerId || row.emailMessage.renewalCaseId !== row.thread.renewalCaseId || row.emailMessage.fromAddress !== configResolution.config.fromAddress) return { kind: 'defer', reason: 'mail_configuration_unusable:PINNED_MESSAGE_IDENTITY_CONFLICT' };
     const resolved = await this.emailResolution.resolvePrimaryRecipient(row.thread.customerId);
 
     if (!resolved) {

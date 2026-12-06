@@ -14,7 +14,7 @@ import { ImapMailboxReaderFactory } from './imap-mailbox-reader-factory';
 import { MailHealthService } from './mail-health.service';
 import { MailImapHealthService } from './mail-imap-health.service';
 import { SmtpMailTransport } from './smtp-mail-transport';
-import { conflictingMailbox, type MailboxIdentity } from './mailbox-issuer-policy';
+import { conflictingMailbox, sameMailboxIdentity, type MailboxIdentity } from './mailbox-issuer-policy';
 
 export type MailAuthModeInput =
   | { authMode: 'BASIC'; password: string }
@@ -218,6 +218,17 @@ export class MailSettingsService {
           },
           data,
         });
+        if (!sameMailboxIdentity(existing, record)) {
+          const used = existing.lastSyncUidValidity !== null || existing.lastSyncUid !== null ||
+            Boolean(await tx.communicationThread.findFirst({ where: { mailConfigurationId: id }, select: { id: true } })) ||
+            Boolean(await tx.emailMessage.findFirst({ where: { mailConfigurationId: id }, select: { id: true } })) ||
+            Boolean(await tx.mailEvidenceFolderCheckpoint.findFirst({ where: { mailConfigurationId: id }, select: { id: true } })) ||
+            Boolean(await tx.mailDsnReview.findFirst({ where: { mailConfigurationId: id }, select: { id: true } }));
+          if (used) throw new ConflictException('This mailbox identity has history or a cursor baseline. It cannot be replaced in place; preserve its identity and contact the administrator for a reviewed migration.');
+          if (existing.enabled && (existing.inboundSyncEnabled || existing.outboundSendEnabled) || record.enabled && (record.inboundSyncEnabled || record.outboundSendEnabled)) {
+            throw new ConflictException('Disable both send and sync before changing a mailbox identity, then activate explicitly.');
+          }
+        }
         await this.requireUniqueMailbox(tx, record);
         const safe = this.serialize(record);
         await this.audit.record(

@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundExce
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { mailWorkersPaused } from './mail-worker-maintenance';
+import { hasMailboxConflict } from './mailbox-issuer-policy';
 import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../database/prisma.service';
 import type { MailConfiguration, Prisma } from '../../generated/prisma/client';
@@ -51,6 +52,7 @@ export class MailSentObservationService {
     const row = await this.prisma.mailConfiguration.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('Mailbox not found.');
     if (!this.eligible(row)) return { enabled: true, state: 'DISABLED_OR_NOT_CONFIGURED' };
+    if (await hasMailboxConflict(this.prisma, row)) return { enabled: true, state: 'REVIEW_REQUIRED' };
     const epoch = await this.prisma.mailSentConnectionEpoch.findUnique({ where: { mailConfigurationId: id } });
     const checkpoint = epoch && await this.prisma.mailEvidenceFolderCheckpoint.findFirst({
       where: { mailConfigurationId: id, connectionGeneration: epoch.generation, sourceKind: 'SENT', syncEnabled: true },
@@ -67,7 +69,7 @@ export class MailSentObservationService {
       await tx.$queryRaw`SELECT id FROM mail_configurations WHERE id = ${id} FOR UPDATE`;
       const row = await tx.mailConfiguration.findUnique({ where: { id } });
       if (!row) throw new NotFoundException('Mailbox not found.');
-      if (!this.eligible(row)) throw new ConflictException('An enabled real TLS IMAP configuration is required.');
+      if (!this.eligible(row) || await hasMailboxConflict(tx, row)) throw new ConflictException('An enabled, distinct real TLS IMAP configuration is required.');
       let epoch = await tx.mailSentConnectionEpoch.findUnique({ where: { mailConfigurationId: id } });
       if (epoch && await tx.mailEvidenceFolderCheckpoint.findFirst({ where: {
         mailConfigurationId: id, connectionGeneration: epoch.generation, sourceKind: 'SENT',
@@ -94,7 +96,7 @@ export class MailSentObservationService {
         await tx.$queryRaw`SELECT id FROM mail_configurations WHERE id = ${id} FOR UPDATE`;
         const current = await tx.mailConfiguration.findUnique({ where: { id } });
         const epoch = await tx.mailSentConnectionEpoch.findUnique({ where: { mailConfigurationId: id } });
-        if (!current || !this.eligible(current) || epoch?.generation !== snapshot.generation ||
+        if (!current || !this.eligible(current) || await hasMailboxConflict(tx, current) || epoch?.generation !== snapshot.generation ||
             await tx.mailEvidenceFolderCheckpoint.findFirst({ where: { mailConfigurationId: id, connectionGeneration: snapshot.generation, sourceKind: 'SENT' } })) {
           throw new ConflictException('Mailbox or baseline changed during verification.');
         }
@@ -171,7 +173,7 @@ export class MailSentObservationService {
           await tx.$queryRaw`SELECT id FROM mail_configurations WHERE id = ${checkpoint.mailConfigurationId} FOR UPDATE`;
           const row = await tx.mailConfiguration.findUnique({ where: { id: checkpoint.mailConfigurationId } });
           const epoch = await tx.mailSentConnectionEpoch.findUnique({ where: { mailConfigurationId: checkpoint.mailConfigurationId } });
-          return row && this.eligible(row) && epoch?.generation === checkpoint.connectionGeneration ? row : null;
+          return row && this.eligible(row) && !(await hasMailboxConflict(tx, row)) && epoch?.generation === checkpoint.connectionGeneration ? row : null;
         }, { isolationLevel: 'ReadCommitted' });
         if (!snapshot) { await stamp('CONNECTION_NOT_CURRENT'); continue; }
         const reader = this.readers.createReader(snapshot);
