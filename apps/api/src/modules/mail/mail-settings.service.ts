@@ -252,6 +252,46 @@ export class MailSettingsService {
     }
   }
 
+  async remove(id: string, context: MutationContext) {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
+        const record = await tx.mailConfiguration.findUnique({
+          where: { id },
+          select: {
+            id: true, label: true, billingEntityId: true, scopeKey: true, enabled: true,
+            inboundSyncEnabled: true, outboundSendEnabled: true, lastSyncUidValidity: true, lastSyncUid: true,
+            lastSyncedAt: true,
+            _count: { select: { threads: true, emailMessages: true, operatorReplyOutbox: true,
+              evidenceFolderCheckpoints: true, providerEvidenceBindings: true, dsnFollowUps: true, dsnReviews: true } },
+          },
+        });
+        if (!record) throw new NotFoundException('Mail configuration not found.');
+        if (record.enabled && (record.inboundSyncEnabled || record.outboundSendEnabled)) {
+          throw new ConflictException('Turn off sending and synchronization before deleting this mailbox configuration.');
+        }
+        if (record.billingEntityId && await tx.mailConfiguration.findFirst({ where: { billingEntityId: null, enabled: true }, select: { id: true } })) {
+          throw new ConflictException('Removing this issuer mailbox would allow fallback to the enabled global mailbox. Keep the issuer mailbox disabled or disable the global mailbox first.');
+        }
+        if (record.lastSyncUidValidity !== null || record.lastSyncUid !== null || record.lastSyncedAt !== null ||
+            Object.values(record._count).some(count => count > 0)) {
+          throw new ConflictException('This mailbox contains message history or synchronization evidence. Keep it disabled to preserve that history.');
+        }
+        const health = await tx.integrationHealthEvent.deleteMany({ where: { mailConfigurationId: id } });
+        await tx.mailConfiguration.delete({ where: { id } });
+        await this.audit.record({
+          actorType: ActorType.USER, actorId: context.actorId, eventKey: 'settings.mail.deleted',
+          subjectType: 'MailConfiguration', subjectId: id,
+          oldState: { id, label: record.label, scope: record.scopeKey }, newState: { deleted: true },
+          metadata: { healthRecordsDeleted: health.count }, ipAddress: context.ipAddress,
+        }, tx);
+        return { id, deleted: true };
+      });
+    } catch (error) {
+      throwMappedPrismaError(error);
+    }
+  }
+
   /**
    * Phase 3.1 §F — explicit ADMIN action only. Opens a REAL IMAP connection (decrypting
    * credentials, obtaining a Microsoft OAuth2 token via the same MicrosoftOAuthTokenProvider the

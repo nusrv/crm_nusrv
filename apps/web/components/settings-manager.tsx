@@ -189,6 +189,7 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
   const [dirty, setDirty] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
   const operationLock = useRef(false);
+  const [deletingMail, setDeletingMail] = useState<string | null>(null);
 
   function clearTestResults(id: string) {
     setTestResults(prev => {
@@ -223,6 +224,25 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
   const scopeLabel = (item: MailSettingsRow) => item.billingEntityId
     ? billingEntities.find(entity => entity.id === item.billingEntityId)?.name ?? 'Billing Entity (name unavailable)'
     : 'Global';
+
+  async function deleteMailbox(id: string) {
+    if (operationLock.current || deletingMail || testing !== null) return;
+    operationLock.current = true;
+    setDeletingMail(id);
+    setError('');
+    setMessage('');
+    try {
+      await apiRequest(`/settings/mail/${id}`, { method: 'DELETE' });
+      clearTestResults(id);
+      await load();
+      setMessage('Mailbox configuration deleted.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete mailbox configuration.');
+    } finally {
+      operationLock.current = false;
+      setDeletingMail(null);
+    }
+  }
 
   function openCreate() {
     setEditing(null);
@@ -600,6 +620,7 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
                       <button className="button-small" disabled={testing !== null || formOpen} onClick={() => void runTest(item.id, 'smtp')} type="button">
                         Test SMTP
                       </button>
+                      <button className="button-small danger" disabled={testing !== null || deletingMail !== null || formOpen} type="button" onClick={() => void deleteMailbox(item.id)}>Delete</button>
                       <SentObservationControls mailboxId={item.id} />
                     </div>
                   )}
@@ -609,10 +630,7 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
           </tbody>
         </table>
         <p className="muted text-sm">
-          A successful IMAP/SMTP test only proves the credentials/connection work from THIS API instance — it does not prove the background
-          worker can use the same real adapter for actual sync/sending. See the Integration Health tab for the deployment-level Effective
-          Status, which is the only place that combines configuration, this operational switch, and deployment adapter capability into one
-          answer.
+          Connection tests do not confirm actual mail delivery or synchronization. Check Integration Health for current mail status.
         </p>
       </section>
     </>

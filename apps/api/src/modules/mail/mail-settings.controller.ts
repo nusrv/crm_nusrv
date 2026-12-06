@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Ip, Param, Patch, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Ip, Param, Patch, Post, Req } from '@nestjs/common';
 import type { AuthenticatedRequest } from '../../identity/auth-user';
 import { Roles } from '../../identity/roles.decorator';
 import { CreateMailSettingsDto, UpdateMailSettingsDto } from './mail-settings.dto';
@@ -32,6 +32,12 @@ export class MailSettingsController {
   @Patch(':id')
   update(@Param('id') id: string, @Body() input: UpdateMailSettingsDto, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
     return this.settings.update(id, input, { actorId: req.user.id, ipAddress: ip });
+  }
+
+  @Roles('ADMIN')
+  @Delete(':id')
+  remove(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    return this.settings.remove(id, { actorId: req.user.id, ipAddress: ip });
   }
 
   @Roles('ADMIN')
