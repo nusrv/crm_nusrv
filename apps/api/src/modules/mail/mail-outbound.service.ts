@@ -290,6 +290,7 @@ export class MailOutboundService {
 
   private async evaluateEligibility(row: OutboxContext, now: Date): Promise<EligibilityResult> {
     if (row.subscription.customerId !== row.customerId || row.renewalCase.subscriptionId !== row.subscriptionId) return { kind: 'cancel', reason: 'outbox_customer_subscription_case_mismatch' };
+    if (row.renewalCase.dueDate.getTime() !== row.subscription.renewalDate.getTime()) return { kind: 'cancel', reason: 'subscription_renewal_cycle_changed' };
     if (row.audience === ReminderAudience.CUSTOMER &&
         (!row.manualApprovedBy || row.auditEvent.actorId !== row.manualApprovedBy ||
           row.auditEvent.eventKey !== (row.resendOfId ? 'renewal.reminder.resend_authorized' : 'renewal.reminder.human_send') ||

@@ -77,7 +77,8 @@ function buildFakePrisma() {
     }),
   };
 
-  const tx = { renewalCase, communicationOutbox, renewalEvaluationDecision };
+  const currentCycle = jest.fn(() => Promise.resolve([{ id: 'sub-1' }]));
+  const tx = { $queryRaw: currentCycle, renewalCase, communicationOutbox, renewalEvaluationDecision };
 
   let overdueSubscriptions: unknown[] = [];
   let windowSubscriptions: unknown[] = [];
@@ -109,6 +110,7 @@ function buildFakePrisma() {
 
   return {
     prisma,
+    currentCycle,
     renewalCasesById,
     outboxIdempotencyKeys,
     setOverdueSubscriptions: (subs: unknown[]) => {
@@ -288,6 +290,19 @@ describe('RenewalEngineService — overdue enrollment (Slice B §3/§4)', () => 
     const summary = await engine.evaluateAll({ asOf, trigger: 'test' });
 
     expect(summary.customerRemindersQueued).toBe(0);
+    expect(fake.outboxIdempotencyKeys.size).toBe(0);
+  });
+});
+
+ describe('R6 current-cycle recheck', () => {
+  it('does not create a case from a subscription snapshot changed before locking', async () => {
+    const asOf = new Date('2026-09-01T08:00:00Z');
+    const bt = new BusinessTimeService({ getOrThrow: () => 'Asia/Amman' } as never);
+    const fake = buildFakePrisma();
+    fake.setWindowSubscriptions([subscriptionAtDaysBeforeDue(bt, asOf, 12)]);
+    fake.currentCycle.mockResolvedValue([]);
+    await buildEngine(fake.prisma).evaluateAll({ asOf, trigger: 'test' });
+    expect(fake.renewalCasesById.size).toBe(0);
     expect(fake.outboxIdempotencyKeys.size).toBe(0);
   });
 });

@@ -32,6 +32,12 @@ export function readableRenewalReference(id: string, dueDate: Date) {
   return `RNW-${dueDate.getUTCFullYear()}-${createHash('sha256').update(id).digest('hex').slice(0, 10).toUpperCase()}`;
 }
 
+function requireCurrentCycle(row: { dueDate: Date; subscription: { renewalDate: Date } }) {
+  if (row.dueDate.getTime() !== row.subscription.renewalDate.getTime()) {
+    throw new ConflictException('This is a historical renewal cycle. Review the current subscription date before preparing a new message.');
+  }
+}
+
 function requireSendEligibility(row: RenewalCase, purpose: Purpose) {
   const eligible = purpose === 'CLARIFICATION'
     ? row.status === 'HUMAN_REVIEW' && row.clarificationPending
@@ -52,6 +58,7 @@ export class ManualRenewalService {
     if (!row) throw new NotFoundException('Renewal case not found.');
     const purpose = row.clarificationPending ? 'CLARIFICATION' : 'REMINDER';
     requireSendEligibility(row, purpose);
+    requireCurrentCycle(row);
     const sub = row.subscription;
     if (sub.status !== 'ACTIVE' || sub.customer.status !== 'ACTIVE') {
       throw new ConflictException('The subscription and customer must be active to prepare a renewal message.');
@@ -107,6 +114,8 @@ export class ManualRenewalService {
       const row = await tx.renewalCase.findUnique({ where: { id }, include: caseInclude });
       if (!row) throw new NotFoundException('Renewal case not found.');
       requireSendEligibility(row, input.purpose);
+      requireCurrentCycle(row);
+      await this.lockCurrentCycle(tx, row.subscriptionId, row.dueDate);
       if (row.communicationRevision !== input.expectedRevision) throw new ConflictException('Renewal changed since the draft was prepared. Refresh and prepare a new message.');
       if (row.subscription.status !== 'ACTIVE' || row.subscription.customer.status !== 'ACTIVE') throw new ConflictException('The subscription and customer must be active to send a renewal message.');
       const reference = readableRenewalReference(id, row.dueDate);
@@ -170,6 +179,8 @@ export class ManualRenewalService {
       }
       const purpose = original.purpose === 'CLARIFICATION' ? 'CLARIFICATION' : 'REMINDER';
       requireSendEligibility(row, purpose);
+      requireCurrentCycle(row);
+      await this.lockCurrentCycle(tx, row.subscriptionId, row.dueDate);
       if ((purpose === 'CLARIFICATION' || original.caseRevision !== null) && row.communicationRevision !== original.caseRevision)
         throw new ConflictException('This message has been superseded. Prepare a new message after review.');
       const recipient = await this.validateRecipient(tx, original.customerId, original.recipientContactId, original.recipient);
@@ -220,6 +231,14 @@ export class ManualRenewalService {
       }
       return { reviewed: read };
     });
+  }
+
+  private async lockCurrentCycle(tx: Prisma.TransactionClient, subscriptionId: string, dueDate: Date) {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id
+      WHERE s.id = ${subscriptionId} AND s.renewal_date = ${dueDate}
+      AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' FOR UPDATE`;
+    if (!rows.length) throw new ConflictException('Subscription cycle changed. Refresh and prepare a new message.');
   }
 
   private async validateRecipient(tx: Prisma.TransactionClient, customerId: string, contactId: string | null | undefined, email: string) {

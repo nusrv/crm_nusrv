@@ -62,7 +62,8 @@ function baseRow(overrides: Record<string, unknown> = {}) {
     notificationRule: null as { id: string; suppressOnWorkflowHold: boolean } | null,
     ...overrides,
   };
-  return { ...row, subscription: { customerId: row.customerId, ...row.subscription }, renewalCase: { subscriptionId: row.subscriptionId, ...row.renewalCase } };
+  const dueDate = new Date('2026-09-08T00:00:00Z');
+  return { ...row, subscription: { customerId: row.customerId, renewalDate: dueDate, ...row.subscription }, renewalCase: { subscriptionId: row.subscriptionId, dueDate, ...row.renewalCase } };
 }
 
 type Row = ReturnType<typeof baseRow>;
@@ -1033,5 +1034,14 @@ describe('MailOutboundService replay quarantine', () => {
     expect(await service.processOne('outbox-1')).toBe('not_claimed');
     expect(transport.send).toHaveBeenCalledTimes(1);
     expect(getPersistedRow().status).toBe('FAILED');
+  });
+});
+
+ describe('R6 historical renewal mail', () => {
+  it('cancels an old-cycle outbox without SMTP when subscription date changed', async () => {
+    const row = baseRow({ subscription: { id: 'sub-1', status: 'ACTIVE', renewalDate: new Date('2027-09-08T00:00:00Z') } });
+    const { service, transport } = buildHarness({ row });
+    expect(await service.processOne(row.id)).toBe('cancelled');
+    expect(transport.send).not.toHaveBeenCalled();
   });
 });

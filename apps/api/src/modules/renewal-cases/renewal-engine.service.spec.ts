@@ -44,6 +44,7 @@ describe('RenewalEngineService — authoritative recipient resolution', () => {
 
     const communicationOutboxCreate = jest.fn();
     const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: subscription.id }])),
       renewalCase: { create: jest.fn(() => Promise.resolve(renewalCase)) },
       communicationOutbox: { create: communicationOutboxCreate },
     };
@@ -65,7 +66,7 @@ describe('RenewalEngineService — authoritative recipient resolution', () => {
         ),
       },
       notificationRule: { findMany: jest.fn(() => Promise.resolve([])) },
-      subscription: { findMany: jest.fn(() => Promise.resolve([subscription])) },
+      subscription: { findMany: jest.fn((args: { select?: unknown }) => Promise.resolve(args.select ? [] : [subscription])) },
       renewalCase: {
         findUniqueOrThrow: jest.fn(() => Promise.resolve(renewalCase)),
         updateMany: jest.fn(() => Promise.resolve({ count: 1 })),

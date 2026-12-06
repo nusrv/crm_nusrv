@@ -192,6 +192,7 @@ export class RenewalEngineService {
 
     for (const subscription of subscriptions) {
       const ensured = await this.ensureCase(subscription, options, asOf);
+      if (!ensured) continue; // Changed/inactive subscription; the next reconciliation uses the current cycle.
       if (ensured.created) summary.casesCreated += 1;
       const renewalCase = await this.prisma.renewalCase.findUniqueOrThrow({
         where: { id: ensured.id },
@@ -404,7 +405,7 @@ export class RenewalEngineService {
       for (const subscription of batch) {
         scanned += 1;
         const ensured = await this.ensureCase(subscription, options, asOf);
-        if (ensured.created) casesCreated += 1;
+        if (ensured?.created) casesCreated += 1;
       }
 
       cursor = batch[batch.length - 1]!.id;
@@ -451,10 +452,21 @@ export class RenewalEngineService {
     subscription: SubscriptionForCaseEnsure,
     options: RenewalEvaluationOptions,
     asOf: Date,
-  ): Promise<{ id: string; created: boolean }> {
+  ): Promise<{ id: string; created: boolean } | null> {
     try {
-      const record = await this.prisma.$transaction((tx) => this.createCase(tx, subscription, options, asOf));
-      return { id: record.id, created: true };
+      return await this.prisma.$transaction(async tx => {
+        // Lock and validate the current cycle before creating any historical record.
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id
+          WHERE s.id = ${subscription.id} AND s.status = 'ACTIVE' AND c.status = 'ACTIVE'
+          AND s.renewal_date = ${subscription.renewalDate} AND s.start_date = ${subscription.startDate}
+          AND s.billing_frequency = ${subscription.billingFrequency}
+          AND s.renewal_interval_months <=> ${subscription.renewalIntervalMonths}
+          FOR UPDATE`;
+        if (!locked.length) return null;
+        const record = await this.createCase(tx, subscription, options, asOf);
+        return { id: record.id, created: true };
+      });
     } catch (error) {
       if (!this.isUniqueViolation(error)) throw error;
       const existing = await this.prisma.renewalCase.findUniqueOrThrow({
