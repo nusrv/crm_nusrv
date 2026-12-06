@@ -50,7 +50,7 @@ const renewalCaseInclude = {
       renewalOfficialKey: true,
     },
   },
-  emailMessages: { where: { direction: 'INBOUND' as const }, orderBy: { occurredAt: 'desc' as const }, take: 20, select: { id: true, reviewedAt: true, occurredAt: true, threadId: true, classificationStatus: true } },
+  emailMessages: { where: { direction: 'INBOUND' as const }, orderBy: { occurredAt: 'desc' as const }, take: 20, select: { id: true, reviewedAt: true, occurredAt: true, threadId: true, classificationStatus: true, inReplyTo: true, references: true } },
   subscription: {
     include: {
       customer: {
@@ -78,7 +78,7 @@ const renewalCaseInclude = {
     orderBy: [{ queuedAt: 'desc' as const }, { id: 'desc' as const }],
     take: 1,
     select: { id: true, status: true, queuedAt: true, audience: true, smtpUncertain: true, smtpRetrySafe: true,
-      attempts: true, lastError: true, emailMessage: { select: { threadId: true } } },
+      attempts: true, lastError: true, emailMessage: { select: { threadId: true, externalMessageId: true } } },
   },
   _count: { select: { communicationOutbox: { where: { audience: 'CUSTOMER' as const } }, emailMessages: { where: { direction: 'INBOUND' as const, reviewedAt: null } } } },
 } as const;
@@ -159,7 +159,8 @@ export class RenewalCasesService {
         mailWorkersPaused(this.config?.get<string>('MAIL_WORKERS_PAUSED')), worker?.state);
       // Detailed error text is retained in communication history, not the list.
       const communicationOutbox = row.communicationOutbox.map(({ status, queuedAt, audience, smtpUncertain }) => ({ status, queuedAt, audience, smtpUncertain }));
-      return { ...row, communicationOutbox, unreadReplyCount: row._count.emailMessages,
+      const emailMessages = row.emailMessages.map(({ id, reviewedAt, occurredAt, threadId, classificationStatus }) => ({ id, reviewedAt, occurredAt, threadId, classificationStatus }));
+      return { ...row, emailMessages, communicationOutbox, unreadReplyCount: row._count.emailMessages,
         reminderSummary: summary ?? { acceptedCount: 0, lastAcceptedAt: null }, reminderState };
     }), meta: pageMetadata(total, query.page, query.pageSize), asOf: now.toISOString() };
   }

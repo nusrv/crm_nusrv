@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { apiRequest } from '../lib/api';
 import { Notice } from './notice';
@@ -52,6 +52,7 @@ export function RenewalHumanCommunications({
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
+  const actionInFlight = useRef(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -76,7 +77,8 @@ export function RenewalHumanCommunications({
   }, [root, prepareOnOpen, canManage]);
 
   async function act(action: () => Promise<void>) {
-    if (busy) return;
+    if (actionInFlight.current) return;
+    actionInFlight.current = true;
     setBusy(true);
     setError('');
     setMessage('');
@@ -85,6 +87,7 @@ export function RenewalHumanCommunications({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Communication action failed.');
     } finally {
+      actionInFlight.current = false;
       setBusy(false);
     }
   }

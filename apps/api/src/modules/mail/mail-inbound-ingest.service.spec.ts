@@ -169,7 +169,7 @@ describe('MailInboundIngestService', () => {
 
     expect(findMany).toHaveBeenCalledTimes(1);
     const [callArgs] = findMany.mock.calls[0] as unknown as [{ where: { enabled?: boolean; inboundSyncEnabled?: boolean } }];
-    expect(callArgs.where).toMatchObject({ enabled: true, inboundSyncEnabled: true });
+    expect(callArgs.where).toMatchObject({ enabled: true, OR: [{ inboundSyncEnabled: true }, { outboundSendEnabled: true }] });
   });
 
   it('Phase 3.1 §D/§Q correction — IMAP_SYNC_ENABLED=false no longer blocks sync; only the per-mailbox inboundSyncEnabled DB flag (asserted above) does', async () => {
@@ -255,7 +255,7 @@ describe('MailInboundIngestService', () => {
 
       expect(fetchMessagesSince).not.toHaveBeenCalled();
       const casCall = updateMany.mock.calls[0]![0];
-      expect(casCall.where).toEqual({ id: 'config-1', lastSyncUidValidity: null, lastSyncUid: null });
+      expect(casCall.where).toMatchObject({ id: 'config-1', enabled: true, inboundSyncEnabled: true, scopeKey: 'BILLING_ENTITY:config-1', imapUsername: 'config-1@example.test', imapCredentialsCiphertext: 'fixture', lastSyncUidValidity: null, lastSyncUid: null });
       expect(casCall.data).toMatchObject({ lastSyncUidValidity: 7n, lastSyncUid: 41n });
       expect(auditRecord).toHaveBeenCalledWith(
         expect.objectContaining({ eventKey: IMAP_AUDIT_EVENT.SYNC_BASELINE_ESTABLISHED }),

@@ -1,3 +1,5 @@
+import { parseMessageIdTokens, parsePrimaryMessageId } from '../mail/mail-message-correlation.util';
+
 export type ReminderState = 'NOT_SENT' | 'QUEUED' | 'SENDING' | 'SENT' | 'REPLIED' | 'BLOCKED' | 'RETRY_PENDING' | 'FAILED' | 'UNCERTAIN' | 'CANCELLED';
 
 interface ReminderRow {
@@ -7,9 +9,9 @@ interface ReminderRow {
   smtpRetrySafe: boolean;
   attempts: number;
   lastError: string | null;
-  emailMessage: { threadId: string } | null;
+  emailMessage: { threadId: string; externalMessageId: string | null } | null;
 }
-interface ReplyRow { occurredAt: Date; threadId: string; classificationStatus: string | null }
+interface ReplyRow { occurredAt: Date; threadId: string; classificationStatus: string | null; inReplyTo: string | null; references: string | null }
 
 export function projectReminderState(
   latest: ReminderRow | undefined,
@@ -37,9 +39,11 @@ export function projectReminderState(
     case 'CANCELLED': return result('CANCELLED', 'Dispatch cancelled. Review communication history.');
     case 'DELIVERED':
       if (!acceptedAt) return result('UNCERTAIN', 'Dispatch recorded, but verified SMTP acceptance for this reminder is unavailable.');
-      if (latest.emailMessage && replies.some(reply => reply.threadId === latest.emailMessage?.threadId &&
-        reply.classificationStatus === 'PENDING' && reply.occurredAt >= acceptedAt)) {
-        return result('REPLIED', 'A correlated case reply was received after this reminder was accepted. Not a commercial decision.');
+      const messageId = parsePrimaryMessageId(latest.emailMessage?.externalMessageId);
+      if (messageId && replies.some(reply => reply.threadId === latest.emailMessage?.threadId &&
+        reply.classificationStatus === 'PENDING' && reply.occurredAt >= acceptedAt &&
+        (parsePrimaryMessageId(reply.inReplyTo) === messageId || parseMessageIdTokens(reply.references).includes(messageId)))) {
+        return result('REPLIED', 'A reply referencing this reminder was received after SMTP acceptance. Not a commercial decision.');
       }
       return result('SENT', 'SMTP accepted this reminder; recipient delivery is not independently verified.');
     default: return result('UNCERTAIN', 'Unrecognized dispatch status. Review evidence.');
