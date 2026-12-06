@@ -37,7 +37,7 @@ export function projectReminderState(
     case 'PROCESSING': return result('SENDING', 'Processing claimed. SMTP acceptance is not yet confirmed.');
     case 'FAILED': return result('FAILED', 'Dispatch failed. Review communication history.');
     case 'CANCELLED': return result('CANCELLED', 'Dispatch cancelled. Review communication history.');
-    case 'DELIVERED':
+    case 'DELIVERED': {
       if (!acceptedAt) return result('UNCERTAIN', 'Dispatch recorded, but verified SMTP acceptance for this reminder is unavailable.');
       const messageId = parsePrimaryMessageId(latest.emailMessage?.externalMessageId);
       if (messageId && replies.some(reply => reply.threadId === latest.emailMessage?.threadId &&
@@ -46,6 +46,7 @@ export function projectReminderState(
         return result('REPLIED', 'A reply referencing this reminder was received after SMTP acceptance. Not a commercial decision.');
       }
       return result('SENT', 'SMTP accepted this reminder; recipient delivery is not independently verified.');
+    }
     default: return result('UNCERTAIN', 'Unrecognized dispatch status. Review evidence.');
   }
 }

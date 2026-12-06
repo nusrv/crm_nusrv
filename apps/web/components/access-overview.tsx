@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
 import { useControlPanel } from './app-shell';
 import { PageHeading } from './page-heading';
 import { apiRequest } from '../lib/api';
@@ -10,6 +11,7 @@ type Action = 'create' | 'active' | 'reset' | 'password' | 'start' | 'confirm' |
 type Result = { temporaryPassword?: string; secret?: string; account?: string; issuer?: string; recoveryCodes?: string[]; reauthenticate?: boolean };
 
 export function AccessOverview() {
+  const router = useRouter();
   const { user } = useControlPanel();
   const admin = user.roles.includes('ADMIN');
   const [staff, setStaff] = useState<Staff[]>([]);
@@ -73,7 +75,9 @@ export function AccessOverview() {
 
   async function signInAgain() {
     try { await apiRequest('/auth/logout', { method: 'POST' }); } catch { /* Server already revoked sessions. */ }
-    window.location.assign('/login');
+    setResult(null);
+    router.replace('/login');
+    router.refresh();
   }
 
   const protectedResult = Boolean(result?.temporaryPassword || result?.recoveryCodes || result?.reauthenticate);
