@@ -23,15 +23,29 @@ export class RenewalConfigurationService {
   async removeReminderRule(id: string, context: MutationContext) {
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM reminder_rules WHERE id = ${id} FOR UPDATE`;
         const record = await tx.reminderRule.findUnique({ where: { id } });
         if (!record) throw new NotFoundException('Reminder rule not found.');
-        if (await tx.communicationOutbox.count({ where: { reminderRuleId: id } })) {
-          throw new ConflictException('This rule is linked to recorded messages. Disable it to preserve their history.');
+        const rows = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+          SELECT id, status FROM communication_outbox WHERE reminder_rule_id = ${id} FOR UPDATE`;
+        if (rows.some(row => row.status === 'PROCESSING')) {
+          throw new ConflictException('A message is currently being sent. Retry after the send attempt finishes.');
         }
+        // Cancel only queued messages with a safe replay state; uncertain attempts remain
+        // available to the established quarantine/evidence workflow. Keep all historical rows.
+        const cancelled = await tx.communicationOutbox.updateMany({
+          where: { reminderRuleId: id, status: 'QUEUED', smtpUncertain: false,
+            OR: [{ attempts: 0 }, { smtpRetrySafe: true }] },
+          data: { status: 'CANCELLED', smtpRetrySafe: false, nextAttemptAt: null, lastError: 'Rule deleted by administrator.' },
+        });
+        const detached = await tx.communicationOutbox.updateMany({
+          where: { reminderRuleId: id }, data: { reminderRuleId: null },
+        });
         await tx.reminderRule.delete({ where: { id } });
         await this.audit.record({
           actorType: ActorType.USER, actorId: context.actorId, eventKey: 'renewal.reminder_rule.deleted',
           subjectType: 'ReminderRule', subjectId: id, oldState: record, newState: { deleted: true },
+          metadata: { detachedMessages: detached.count, cancelledMessages: cancelled.count },
           ipAddress: context.ipAddress,
         }, tx);
         return { id, deleted: true };
@@ -65,15 +79,29 @@ export class RenewalConfigurationService {
   async removeNotificationRule(id: string, context: MutationContext) {
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM notification_rules WHERE id = ${id} FOR UPDATE`;
         const record = await tx.notificationRule.findUnique({ where: { id } });
         if (!record) throw new NotFoundException('Notification rule not found.');
-        if (await tx.communicationOutbox.count({ where: { notificationRuleId: id } })) {
-          throw new ConflictException('This rule is linked to recorded messages. Disable it to preserve their history.');
+        const rows = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+          SELECT id, status FROM communication_outbox WHERE notification_rule_id = ${id} FOR UPDATE`;
+        if (rows.some(row => row.status === 'PROCESSING')) {
+          throw new ConflictException('A message is currently being sent. Retry after the send attempt finishes.');
         }
+        // Cancel only queued messages with a safe replay state; uncertain attempts remain
+        // available to the established quarantine/evidence workflow. Keep all historical rows.
+        const cancelled = await tx.communicationOutbox.updateMany({
+          where: { notificationRuleId: id, status: 'QUEUED', smtpUncertain: false,
+            OR: [{ attempts: 0 }, { smtpRetrySafe: true }] },
+          data: { status: 'CANCELLED', smtpRetrySafe: false, nextAttemptAt: null, lastError: 'Rule deleted by administrator.' },
+        });
+        const detached = await tx.communicationOutbox.updateMany({
+          where: { notificationRuleId: id }, data: { notificationRuleId: null },
+        });
         await tx.notificationRule.delete({ where: { id } });
         await this.audit.record({
           actorType: ActorType.USER, actorId: context.actorId, eventKey: 'renewal.notification_rule.deleted',
           subjectType: 'NotificationRule', subjectId: id, oldState: record, newState: { deleted: true },
+          metadata: { detachedMessages: detached.count, cancelledMessages: cancelled.count },
           ipAddress: context.ipAddress,
         }, tx);
         return { id, deleted: true };

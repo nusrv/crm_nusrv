@@ -520,6 +520,9 @@ export class RenewalEngineService {
       const queued = await this.prisma.$transaction(async (tx) => {
         const present = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM renewal_cases WHERE id = ${input.renewalCaseId} FOR UPDATE`;
         if (!present.length) return false;
+        // A rule may have been deleted after the evaluator loaded its configuration.
+        if (input.reminderRuleId && !(await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM reminder_rules WHERE id = ${input.reminderRuleId} AND enabled = TRUE FOR UPDATE`).length) return false;
+        if (input.notificationRuleId && !(await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM notification_rules WHERE id = ${input.notificationRuleId} AND enabled = TRUE FOR UPDATE`).length) return false;
         await this.audit.record(
           {
             actorType: input.options.actorId ? ActorType.USER : ActorType.SYSTEM,

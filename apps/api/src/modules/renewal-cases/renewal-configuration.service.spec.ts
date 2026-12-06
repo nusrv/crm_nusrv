@@ -47,8 +47,9 @@ describe('RenewalConfigurationService', () => {
 
   it('deletes an unused reminder rule with an audit event in the transaction', async () => {
     const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([])),
       reminderRule: { findUnique: jest.fn(() => Promise.resolve({ id: 'r' })), delete: jest.fn() },
-      communicationOutbox: { count: jest.fn(() => Promise.resolve(0)) },
+      communicationOutbox: { updateMany: jest.fn(() => Promise.resolve({ count: 0 })) },
     };
     const audit = { record: jest.fn() };
     const prisma = { $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) };
@@ -58,28 +59,50 @@ describe('RenewalConfigurationService', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'renewal.reminder_rule.deleted' }), tx);
   });
 
-  it('preserves notification history and does not delete a referenced template', async () => {
+  it('detaches notification history and cancels safely queued messages, but does not delete a referenced template', async () => {
     const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'sent', status: 'DELIVERED' }])),
       notificationRule: { findUnique: jest.fn(() => Promise.resolve({ id: 'n' })), delete: jest.fn() },
       renewalTemplate: { findUnique: jest.fn(() => Promise.resolve({ id: 't' })), delete: jest.fn() },
       reminderRule: { count: jest.fn(() => Promise.resolve(1)) },
-      communicationOutbox: { count: jest.fn(() => Promise.resolve(1)) },
+      communicationOutbox: { updateMany: jest.fn(() => Promise.resolve({ count: 1 })) },
     };
     const audit = { record: jest.fn() };
     const prisma = { $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) };
     const service = new RenewalConfigurationService(prisma as never, audit as never, {} as never);
-    await expect(service.removeNotificationRule('n', { actorId: 'admin' })).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.removeNotificationRule('n', { actorId: 'admin' })).resolves.toEqual({ id: 'n', deleted: true });
+    expect(tx.communicationOutbox.updateMany).toHaveBeenCalledWith({
+      where: { notificationRuleId: 'n' }, data: { notificationRuleId: null },
+    });
+    expect(tx.communicationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ notificationRuleId: 'n', status: 'QUEUED', smtpUncertain: false }),
+      data: expect.objectContaining({ status: 'CANCELLED' }),
+    }));
     await expect(service.removeTemplate('t', { actorId: 'admin' })).rejects.toBeInstanceOf(ConflictException);
-    expect(tx.notificationRule.delete).not.toHaveBeenCalled();
+    expect(tx.notificationRule.delete).toHaveBeenCalledWith({ where: { id: 'n' } });
     expect(tx.renewalTemplate.delete).not.toHaveBeenCalled();
-    expect(audit.record).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'renewal.notification_rule.deleted' }), tx);
   });
 
   it('returns not found for a missing rule', async () => {
-    const tx = { reminderRule: { findUnique: jest.fn(() => Promise.resolve(null)), delete: jest.fn() } };
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve([])), reminderRule: { findUnique: jest.fn(() => Promise.resolve(null)), delete: jest.fn() } };
     const prisma = { $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) };
     const service = new RenewalConfigurationService(prisma as never, {} as never, {} as never);
     await expect(service.removeReminderRule('missing', { actorId: 'admin' })).rejects.toBeInstanceOf(NotFoundException);
     expect(tx.reminderRule.delete).not.toHaveBeenCalled();
+  });
+  it('does not remove a rule during an active send attempt', async () => {
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'sending', status: 'PROCESSING' }])),
+      reminderRule: { findUnique: jest.fn(() => Promise.resolve({ id: 'r' })), delete: jest.fn() },
+      communicationOutbox: { updateMany: jest.fn() },
+    };
+    const audit = { record: jest.fn() };
+    const prisma = { $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) };
+    const service = new RenewalConfigurationService(prisma as never, audit as never, {} as never);
+    await expect(service.removeReminderRule('r', { actorId: 'admin' })).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.reminderRule.delete).not.toHaveBeenCalled();
+    expect(tx.communicationOutbox.updateMany).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
   });
 });
