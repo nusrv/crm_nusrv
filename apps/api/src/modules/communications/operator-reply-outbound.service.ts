@@ -255,6 +255,10 @@ export class OperatorReplyOutboundService {
         ? { kind: 'cancel', reason: 'no_customer_attributed' }
         : { kind: 'defer', reason: 'no_customer_attributed' };
     }
+    const billingEntityId = configResolution.config.billingEntityId;
+    if (row.thread.mailConfigurationId !== row.mailConfigurationId || (billingEntityId && !(await this.prisma.customer.findFirst({
+      where: { id: row.thread.customerId, billingEntityId }, select: { id: true },
+    })))) return { kind: 'defer', reason: 'mail_configuration_unusable:PINNED_CONFIGURATION_ISSUER_MISMATCH' };
     const resolved = await this.emailResolution.resolvePrimaryRecipient(row.thread.customerId);
 
     if (!resolved) {
