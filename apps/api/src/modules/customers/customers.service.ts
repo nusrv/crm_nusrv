@@ -292,6 +292,22 @@ export class CustomersService {
     });
   }
 
+  async deleteContact(customerId: string, contactId: string, context: MutationContext) {
+    return this.prisma.$transaction(async (tx) => {
+      const record = await tx.customerContact.findFirst({ where: { id: contactId, customerId } });
+      if (!record) throw new NotFoundException('Customer contact not found.');
+      // Independent email/phone records survive; their optional contact link is SetNull.
+      // Never delete a separately managed communication address as a side effect.
+      await tx.customerContact.delete({ where: { id: contactId } });
+      await this.audit.record({
+        actorType: ActorType.USER, actorId: context.actorId, eventKey: 'customer.contact_deleted',
+        subjectType: 'CustomerContact', subjectId: contactId, oldState: record,
+        newState: { deleted: true }, metadata: { customerId }, ipAddress: context.ipAddress,
+      }, tx);
+      return { id: contactId, deleted: true };
+    });
+  }
+
   async deactivate(id: string, context: MutationContext) {
     return this.setStatus(id, CustomerStatus.INACTIVE, context);
   }

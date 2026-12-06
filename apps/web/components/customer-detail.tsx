@@ -98,6 +98,23 @@ export function CustomerDetail() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const [deletingContact, setDeletingContact] = useState<string | null>(null);
+  async function deleteContact(id: string) {
+    if (deletingContact) return;
+    setDeletingContact(id);
+    setError('');
+    setSuccess('');
+    try {
+      await apiRequest(`/customers/${customerId}/contacts/${id}`, { method: 'DELETE' });
+      await load();
+      setSuccess('Contact deleted.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete contact.');
+    } finally {
+      setDeletingContact(null);
+    }
+  }
+
   async function addContact(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (contactSaved) return;
@@ -231,9 +248,9 @@ export function CustomerDetail() {
       </section>
       <section className="panel mt-6">
         <h4 className="font-medium">Contact channels</h4>
-        <CustomerChannelsManager canManage={canManage} customerId={detail.id} />
+        <CustomerChannelsManager canManage={canManage} customerId={detail.id} onChanged={load} />
         <div className="mt-6 flex items-center justify-between gap-3">
-          <h4 className="font-medium">Legacy combined contacts</h4>
+          <h4 className="font-medium">Combined contacts</h4>
           {canManage && (
             <button className="button-small" onClick={() => { setContactSaved(false); setSuccess(''); setError(''); setContactFormOpen(true); }} type="button">
               + Add contact
@@ -242,19 +259,19 @@ export function CustomerDetail() {
         </div>
         <div className="mt-2 space-y-2">
           {detail.contacts
-            ?.filter((contact) => contact.active)
-            .map((contact) => (
+            ?.map((contact) => (
               <div className="rounded-lg border border-[var(--line)] p-3 text-sm" key={contact.id}>
                 <strong>
                   {contact.role}
                   {contact.primary ? ' · Primary' : ''}
                 </strong>{' '}
                 · {contact.name ?? 'Unnamed'} · {contact.email ?? 'No email'} ·{' '}
-                {contact.phone ?? 'No phone'}
+                {contact.phone ?? 'No phone'}{contact.active ? '' : ' · Inactive'}
+                {canManage && <button className="button-small danger ml-2" type="button" disabled={deletingContact !== null} onClick={() => void deleteContact(contact.id)}>Delete</button>}
               </div>
             ))}
-          {!detail.contacts?.filter((contact) => contact.active).length && (
-            <p className="muted text-sm">No legacy combined contacts on record.</p>
+          {!detail.contacts?.length && (
+            <p className="muted text-sm">No combined contacts.</p>
           )}
         </div>
         {contactFormOpen && (

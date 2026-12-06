@@ -212,6 +212,8 @@ export class CustomerChannelsService {
       const record = await tx.customerEmailAddress.findFirst({ where: { id: emailId, customerId } });
       if (!record) throw new NotFoundException('Customer email address not found.');
       await tx.customerEmailAddress.delete({ where: { id: emailId } });
+      // A matching older combined contact must not resurrect the deleted recipient.
+      await tx.customerContact.updateMany({ where: { customerId, email: record.email }, data: { email: null } });
       // Clear legacy fallback instead of allowing a deleted address to become a recipient again.
       const primary = await tx.customerEmailAddress.findFirst({
         where: { customerId, primary: true, active: true }, orderBy: { createdAt: 'asc' },
@@ -233,6 +235,7 @@ export class CustomerChannelsService {
       const record = await tx.customerPhoneNumber.findFirst({ where: { id: phoneId, customerId } });
       if (!record) throw new NotFoundException('Customer phone number not found.');
       await tx.customerPhoneNumber.delete({ where: { id: phoneId } });
+      await tx.customerContact.updateMany({ where: { customerId, phone: record.phoneNumber }, data: { phone: null } });
       const primary = await tx.customerPhoneNumber.findFirst({
         where: { customerId, primary: true, active: true }, orderBy: { createdAt: 'asc' },
       });

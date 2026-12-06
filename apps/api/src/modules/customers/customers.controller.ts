@@ -68,6 +68,12 @@ export class CustomersController {
   }
 
   @Roles('ADMIN')
+  @Delete(':id/contacts/:contactId')
+  deleteContact(@Param('id') id: string, @Param('contactId') contactId: string, @Req() request: AuthenticatedRequest, @Ip() ip: string) {
+    return this.customers.deleteContact(id, contactId, { actorId: request.user.id, ipAddress: ip });
+  }
+
+  @Roles('ADMIN')
   @Post(':id/deactivate')
   deactivate(@Param('id') id: string, @Req() request: AuthenticatedRequest, @Ip() ip: string) {
     return this.customers.deactivate(id, { actorId: request.user.id, ipAddress: ip });

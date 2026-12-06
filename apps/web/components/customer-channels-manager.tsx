@@ -40,9 +40,11 @@ const phoneTypes = ['MOBILE', 'LANDLINE', 'FAX', 'PHONE'];
 export function CustomerChannelsManager({
   customerId,
   canManage,
+  onChanged,
 }: {
   customerId: string;
   canManage: boolean;
+  onChanged?: () => Promise<void>;
 }) {
   const { can } = useControlPanel();
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -72,6 +74,7 @@ export function CustomerChannelsManager({
     try {
       await apiRequest(`/customers/${customerId}/channels/${kind}/${id}`, { method: 'DELETE' });
       await load();
+      await onChanged?.();
       setMessage(kind === 'emails' ? 'Email address deleted.' : 'Phone number deleted.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to delete contact method.');
