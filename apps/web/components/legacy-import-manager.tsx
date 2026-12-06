@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest, type PageResult } from '../lib/api';
 import { customerCombinedLabel } from '../lib/customer-name';
 import { useControlPanel } from './app-shell';
@@ -8,6 +8,7 @@ import { CustomerCombobox } from './customer-combobox';
 import type { CurrencyOption } from './currencies-manager';
 import { Notice } from './notice';
 import { PageHeading } from './page-heading';
+import { workspaceStatus } from '../lib/workspace-status';
 
 interface Batch {
   id: string;
@@ -167,6 +168,8 @@ export function LegacyImportManager() {
   const [message, setMessage] = useState('');
   const [status, setStatus] = useState('REQUIRES_MANUAL_REVIEW');
   const [pendingBatchId, setPendingBatchId] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const deletionLock = useRef(false);
 
   const loadBatches = useCallback(async () => {
     const result = await apiRequest<PageResult<Batch>>('/legacy-import/batches?pageSize=50');
@@ -264,8 +267,8 @@ export function LegacyImportManager() {
       );
       setMessage(
         result.reused
-          ? `This exact workbook was already staged; ${result.refreshedRows ?? 0} untouched review rows were refreshed from its explicit dates.`
-          : 'Workbook staged. Explicit dates were prefilled when valid; raw rows remain encrypted and require human approval.',
+          ? `Workbook already imported. ${result.refreshedRows ?? 0} pending rows updated.`
+          : 'Workbook ready for review. Check for duplicate customers and subscriptions before approval.',
       );
       await loadBatches();
       await openBatch(result.batch, '');
@@ -275,28 +278,51 @@ export function LegacyImportManager() {
   }
 
   async function deleteBatch(batch: Batch) {
-    const confirmed = window.confirm(
-      `Delete staged import ${batch.sourceFileName} and all unapproved staging rows? This cannot be undone.`,
-    );
-    if (!confirmed) return;
+    if (!can('ADMIN') || deletionLock.current) return;
+    deletionLock.current = true;
+    setDeleting(true);
     setError('');
+    setMessage('');
     try {
       const result = await apiRequest<{ deletedRows: number }>(
-        `/legacy-import/batches/${batch.id}`,
-        { method: 'DELETE' },
+        `/legacy-import/batches/${batch.id}`, { method: 'DELETE' },
       );
       setSelectedBatch(null);
+      setPendingBatchId('');
       setRows([]);
       setEditing(null);
-      setMessage(
-        `Import batch deleted. ${result.deletedRows} unapproved staging rows were removed; the workbook can now be staged again.`,
-      );
-      await loadBatches();
+      const params = new URLSearchParams(window.location.search);
+      params.delete('batchId');
+      window.history.replaceState(null, '', window.location.pathname + (params.size ? '?' + params.toString() : ''));
+      setMessage(`Import batch deleted (${result.deletedRows} rows). Existing customers and subscriptions are unchanged.`);
+      await loadBatches().catch(() => setError('Batch deleted, but the list could not be refreshed.'));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Import batch deletion failed.');
+    } finally {
+      deletionLock.current = false;
+      setDeleting(false);
     }
   }
 
+  async function deleteRow(row: ImportRow) {
+    if (!can('ADMIN') || deletionLock.current || !selectedBatch) return;
+    deletionLock.current = true;
+    setDeleting(true);
+    setError('');
+    setMessage('');
+    try {
+      await apiRequest(`/legacy-import/rows/${row.id}`, { method: 'DELETE' });
+      setRows(current => current.filter(item => item.id !== row.id));
+      if (editing?.id === row.id) setEditing(null);
+      setMessage('Import row deleted. Existing customers and subscriptions are unchanged.');
+      await Promise.all([openBatch(selectedBatch, status), loadBatches()]).catch(() => setError('Row deleted, but the list could not be refreshed.'));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Import row deletion failed.');
+    } finally {
+      deletionLock.current = false;
+      setDeleting(false);
+    }
+  }
 
   async function review(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -327,7 +353,7 @@ export function LegacyImportManager() {
     if (!window.confirm(`Approve ${row.sourceReference} into live records?`)) return;
     try {
       await apiRequest(`/legacy-import/rows/${row.id}/approve`, { method: 'POST' });
-      setMessage('Staged row approved into traceable live records.');
+      setMessage('Import row approved.');
       setEditing(null);
       if (selectedBatch) await openBatch(selectedBatch, status);
       await loadBatches();
@@ -402,7 +428,7 @@ export function LegacyImportManager() {
             >
               <strong>{batch.sourceFileName}</strong>
               <span>
-                {batch.status} · {batch.totalRows} rows
+                {workspaceStatus(batch.status)} · {batch.totalRows} rows
               </span>
               <span>{new Date(batch.createdAt).toLocaleString()}</span>
             </button>
@@ -417,16 +443,17 @@ export function LegacyImportManager() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h3 className="font-semibold">{selectedBatch.sourceFileName}</h3>
-                    <p className="muted mt-1 text-xs">SHA-256 {selectedBatch.sourceFileHash}</p>
+                    <details className="muted mt-1 text-xs"><summary>Advanced</summary><p className="break-all">File checksum: {selectedBatch.sourceFileHash}</p></details>
                   </div>
-                  <span className="status-pill">{selectedBatch.status}</span>
+                  <span className="status-pill">{workspaceStatus(selectedBatch.status)}</span>
                   {can('ADMIN') && (
                     <button
                       className='button-small danger'
+                      disabled={deleting}
                       onClick={() => void deleteBatch(selectedBatch)}
                       type='button'
                     >
-                      Delete staged batch
+                      Delete batch
                     </button>
                   )}
                 </div>
@@ -502,10 +529,10 @@ export function LegacyImportManager() {
                             {primarySubscription?.currency ?? ''}
                           </td>
                           <td>
-                            {primarySubscription?.classificationStatus ?? 'UNCLASSIFIED'}
+                            {workspaceStatus(primarySubscription?.classificationStatus ?? 'UNCLASSIFIED')}
                           </td>
                           <td>{row.duplicateCandidates.length}</td>
-                          <td>{row.status}</td>
+                          <td>{workspaceStatus(row.status)}</td>
                           <td>
                             <button
                               className="button-small"
@@ -514,6 +541,7 @@ export function LegacyImportManager() {
                             >
                               Inspect
                             </button>
+                            {can('ADMIN') && <button className="button-small danger ml-2" disabled={deleting} type="button" onClick={() => void deleteRow(row)}>Delete</button>}
                             {can('ADMIN') && row.status === 'READY_FOR_APPROVAL' && (
                               <button
                                 className="button-small ml-2"

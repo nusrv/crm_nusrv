@@ -61,6 +61,12 @@ export class LegacyImportController {
     return this.imports.deleteBatch(id, { actorId: req.user.id, ipAddress: ip });
   }
 
+  @Roles('ADMIN')
+  @Delete('rows/:id')
+  deleteRow(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    return this.imports.deleteRow(id, { actorId: req.user.id, ipAddress: ip });
+  }
+
   @Roles('ADMIN', 'SALES_DEVELOPMENT')
   @Patch('rows/:id/review')
   reviewRow(

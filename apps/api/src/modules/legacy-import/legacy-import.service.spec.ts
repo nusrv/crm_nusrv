@@ -388,6 +388,8 @@ describe('LegacyImportService', () => {
       _count: { rows: 604 },
     };
     const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([])),
+      legacyImportSubscriptionLink: { deleteMany: jest.fn(() => Promise.resolve({ count: 0 })) },
       legacyImportBatch: {
         findUnique: jest.fn(() => Promise.resolve(batch)),
         delete: jest.fn(() => Promise.resolve(batch)),
@@ -433,8 +435,10 @@ describe('LegacyImportService', () => {
     expect(audit.record.mock.calls[0]?.[1]).toBe(tx);
   });
 
-  it('refuses to delete a batch containing approved or live-linked rows', async () => {
+  it('deletes an approved batch without deleting its live customers or subscriptions', async () => {
     const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([])),
+      legacyImportSubscriptionLink: { deleteMany: jest.fn(() => Promise.resolve({ count: 1 })) },
       legacyImportBatch: {
         findUnique: jest.fn(() =>
           Promise.resolve({
@@ -450,7 +454,7 @@ describe('LegacyImportService', () => {
       },
       legacyImportRow: {
         count: jest.fn(() => Promise.resolve(1)),
-        deleteMany: jest.fn(),
+        deleteMany: jest.fn(() => Promise.resolve({ count: 604 })),
       },
     };
     const prisma = {
@@ -465,12 +469,30 @@ describe('LegacyImportService', () => {
       {} as never,
     );
 
-    await expect(service.deleteBatch('batch-id', actor)).rejects.toThrow(
-      'contains approved or live-linked records',
-    );
-    expect(tx.legacyImportRow.deleteMany).not.toHaveBeenCalled();
-    expect(tx.legacyImportBatch.delete).not.toHaveBeenCalled();
-    expect(audit.record).not.toHaveBeenCalled();
+    await expect(service.deleteBatch('batch-id', actor)).resolves.toEqual({ id: 'batch-id', deleted: true, deletedRows: 604 });
+    expect(tx.legacyImportSubscriptionLink.deleteMany).toHaveBeenCalledWith({ where: { importRow: { batchId: 'batch-id' } } });
+    expect(tx.legacyImportRow.deleteMany).toHaveBeenCalledWith({ where: { batchId: 'batch-id' } });
+    expect(tx.legacyImportBatch.delete).toHaveBeenCalledWith({ where: { id: 'batch-id' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'legacy_import.batch_deleted',
+      metadata: expect.objectContaining({ approvedOrLiveLinkedRows: 1, detachedSubscriptionLinks: 1 }) }), tx);
+  });
+
+  it('deletes an approved import row and only its source links, preserving live records', async () => {
+    const row = { id: 'r', batchId: 'b', status: 'APPROVED', sourceReference: 'source', rowFingerprint: 'hash', approvedCustomerId: 'c' };
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([])),
+      legacyImportRow: { findUnique: jest.fn(() => Promise.resolve(row)), delete: jest.fn(), count: jest.fn(() => Promise.resolve(0)) },
+      legacyImportSubscriptionLink: { deleteMany: jest.fn(() => Promise.resolve({ count: 2 })) },
+      legacyImportBatch: { update: jest.fn() },
+    };
+    const audit = { record: jest.fn() };
+    const prisma = { $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) };
+    const service = new LegacyImportService(prisma as never, {} as never, audit as never, {} as never, {} as never);
+    await expect(service.deleteRow('r', actor)).resolves.toEqual({ id: 'r', deleted: true });
+    expect(tx.legacyImportSubscriptionLink.deleteMany).toHaveBeenCalledWith({ where: { importRowId: 'r' } });
+    expect(tx.legacyImportRow.delete).toHaveBeenCalledWith({ where: { id: 'r' } });
+    expect(tx.legacyImportBatch.update).toHaveBeenCalledWith({ where: { id: 'b' }, data: { status: 'COMPLETED' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'legacy_import.row_deleted', oldState: row }), tx);
   });
 
   it('approves validated staging into traceable live records and is repeat-safe', async () => {

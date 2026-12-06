@@ -575,6 +575,8 @@ export class LegacyImportService {
 
   async deleteBatch(id: string, context: MutationContext) {
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM legacy_import_batches WHERE id = ${id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM legacy_import_rows WHERE batch_id = ${id} FOR UPDATE`;
       const batch = await tx.legacyImportBatch.findUnique({
         where: { id },
         select: {
@@ -599,12 +601,11 @@ export class LegacyImportService {
           ],
         },
       });
-      if (protectedRows > 0) {
-        throw new ConflictException(
-          'This import batch cannot be deleted because it contains approved or live-linked records.',
-        );
-      }
-
+      // Delete the selected import staging records, not the live customers/subscriptions
+      // created by approval. Their source references and approval audit events remain.
+      const detachedLinks = await tx.legacyImportSubscriptionLink.deleteMany({
+        where: { importRow: { batchId: id } },
+      });
       const deletedRows = await tx.legacyImportRow.deleteMany({ where: { batchId: id } });
       await tx.legacyImportBatch.delete({ where: { id } });
       await this.audit.record(
@@ -625,12 +626,48 @@ export class LegacyImportService {
             deletedRows: deletedRows.count,
             stagedRowCount: batch._count.rows,
             approvedOrLiveLinkedRows: protectedRows,
+            detachedSubscriptionLinks: detachedLinks.count,
           },
           ipAddress: context.ipAddress,
         },
         tx,
       );
       return { id, deleted: true, deletedRows: deletedRows.count };
+    });
+  }
+
+  async deleteRow(id: string, context: MutationContext) {
+    return this.prisma.$transaction(async (tx) => {
+      const initial = await tx.legacyImportRow.findUnique({ where: { id }, select: { batchId: true } });
+      if (!initial) throw new NotFoundException('Import row not found.');
+      await tx.$queryRaw`SELECT id FROM legacy_import_batches WHERE id = ${initial.batchId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM legacy_import_rows WHERE id = ${id} FOR UPDATE`;
+      const row = await tx.legacyImportRow.findUnique({
+        where: { id },
+        select: { id: true, batchId: true, status: true, sourceReference: true, rowFingerprint: true, approvedCustomerId: true },
+      });
+      if (!row) throw new NotFoundException('Import row not found.');
+      const links = await tx.legacyImportSubscriptionLink.deleteMany({ where: { importRowId: id } });
+      await tx.legacyImportRow.delete({ where: { id } });
+      const remaining = await tx.legacyImportRow.count({
+        where: { batchId: row.batchId, status: { in: [
+          LegacyImportRowStatus.STAGED, LegacyImportRowStatus.REQUIRES_MANUAL_REVIEW,
+          LegacyImportRowStatus.READY_FOR_APPROVAL,
+        ] } },
+      });
+      const failed = await tx.legacyImportRow.count({ where: { batchId: row.batchId, status: LegacyImportRowStatus.FAILED } });
+      // totalRows remains the original workbook's source-row count; summaries count remaining rows.
+      await tx.legacyImportBatch.update({
+        where: { id: row.batchId },
+        data: { status: remaining > 0 ? LegacyImportBatchStatus.IN_REVIEW
+          : failed > 0 ? LegacyImportBatchStatus.COMPLETED_WITH_ERRORS : LegacyImportBatchStatus.COMPLETED },
+      });
+      await this.audit.record({
+        actorType: ActorType.USER, actorId: context.actorId, eventKey: 'legacy_import.row_deleted',
+        subjectType: 'LegacyImportRow', subjectId: id, oldState: row, newState: { deleted: true },
+        metadata: { detachedSubscriptionLinks: links.count }, ipAddress: context.ipAddress,
+      }, tx);
+      return { id, deleted: true };
     });
   }
 
