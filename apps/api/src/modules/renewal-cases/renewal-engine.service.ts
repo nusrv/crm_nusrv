@@ -31,6 +31,7 @@ type SubscriptionForCaseEnsure = Pick<
 >;
 
 const OVERDUE_ENROLLMENT_BATCH_SIZE = 500;
+const RECONCILE_LIMIT = 500;
 
 export interface RenewalEvaluationOptions {
   asOf?: Date;
@@ -92,6 +93,56 @@ export class RenewalEngineService {
     private readonly renderer: RenewalTemplateRenderer,
     private readonly emailResolution: CustomerEmailResolutionService,
   ) {}
+
+  /** Bounded case-only reconciliation. Never invokes mail evaluation. */
+  async reconcileCases(options: RenewalEvaluationOptions = {}) {
+    const asOf = options.asOf ?? this.clock.now();
+    const [reminderRules, notificationRules] = await Promise.all([
+      this.prisma.reminderRule.findMany({ where: { enabled: true, template: { enabled: true } }, select: { daysBeforeDue: true } }),
+      this.prisma.notificationRule.findMany({ where: { enabled: true }, select: { daysBeforeDue: true } }),
+    ]);
+    const configuredDays = [...reminderRules, ...notificationRules].map((rule) => rule.daysBeforeDue).filter((days) => days >= 0);
+    const horizon = this.businessTime.addBusinessDays(asOf, configuredDays.length ? Math.max(...configuredDays) : 30);
+    const candidates = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT s.id FROM subscriptions s
+      JOIN customers c ON c.id = s.customer_id
+      WHERE s.status = 'ACTIVE' AND c.status = 'ACTIVE' AND s.renewal_date <= ${horizon}
+      AND NOT EXISTS (
+        SELECT 1 FROM renewal_cases r WHERE r.subscription_id = s.id AND r.due_date = s.renewal_date
+      )
+      ORDER BY s.renewal_date ASC, s.id ASC LIMIT ${RECONCILE_LIMIT + 1}`;
+    let casesCreated = 0;
+    for (const candidate of candidates.slice(0, RECONCILE_LIMIT)) {
+      try {
+        const created = await this.prisma.$transaction(async (tx) => {
+          const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM subscriptions WHERE id = ${candidate.id} FOR UPDATE`;
+          if (!locked.length) return false;
+          const subscription = await tx.subscription.findFirst({
+            where: { id: candidate.id, status: SubscriptionStatus.ACTIVE, customer: { status: CustomerStatus.ACTIVE }, renewalDate: { lte: horizon } },
+            select: { id: true, startDate: true, renewalDate: true, billingFrequency: true, renewalIntervalMonths: true },
+          });
+          if (!subscription) return false;
+          const existing = await tx.renewalCase.findUnique({
+            where: { subscriptionId_dueDate: { subscriptionId: subscription.id, dueDate: subscription.renewalDate } },
+            select: { id: true },
+          });
+          if (existing) return false;
+          await this.createCase(tx, subscription, options, asOf);
+          return true;
+        });
+        if (created) casesCreated += 1;
+      } catch (error) {
+        if (!this.isUniqueViolation(error)) throw error;
+      }
+    }
+    const result = { casesCreated, limitReached: candidates.length > RECONCILE_LIMIT };
+    if (options.trigger === 'manual' || casesCreated > 0) {
+      await this.audit.record({ actorType: options.actorId ? ActorType.USER : ActorType.SYSTEM,
+        actorId: options.actorId, eventKey: 'renewal.reconciliation.completed', subjectType: 'RenewalEngine',
+        subjectId: this.businessTime.businessDateKey(asOf), metadata: result, ipAddress: options.ipAddress });
+    }
+    return result;
+  }
 
   async evaluateAll(options: RenewalEvaluationOptions = {}): Promise<RenewalEvaluationSummary> {
     const asOf = options.asOf ?? this.clock.now();
@@ -363,41 +414,46 @@ export class RenewalEngineService {
     return { scanned, casesCreated };
   }
 
+  private async createCase(
+    tx: Prisma.TransactionClient, subscription: SubscriptionForCaseEnsure,
+    options: RenewalEvaluationOptions, asOf: Date,
+  ) {
+    const renewalCase = await tx.renewalCase.create({
+      data: {
+        subscriptionId: subscription.id,
+        cycleStartDate: cycleStartDate(
+          subscription.startDate,
+          subscription.renewalDate,
+          subscription.billingFrequency,
+          subscription.renewalIntervalMonths,
+        ),
+        dueDate: subscription.renewalDate,
+        lastEvaluatedAt: asOf,
+      },
+    });
+    await this.audit.record(
+      {
+        actorType: options.actorId ? ActorType.USER : ActorType.SYSTEM,
+        actorId: options.actorId,
+        eventKey: 'renewal.case.created',
+        subjectType: 'RenewalCase',
+        subjectId: renewalCase.id,
+        newState: renewalCase,
+        metadata: { subscriptionId: subscription.id, trigger: options.trigger ?? 'scheduled' },
+        ipAddress: options.ipAddress,
+      },
+      tx,
+    );
+    return renewalCase;
+  }
+
   private async ensureCase(
     subscription: SubscriptionForCaseEnsure,
     options: RenewalEvaluationOptions,
     asOf: Date,
   ): Promise<{ id: string; created: boolean }> {
     try {
-      const record = await this.prisma.$transaction(async (tx) => {
-        const renewalCase = await tx.renewalCase.create({
-          data: {
-            subscriptionId: subscription.id,
-            cycleStartDate: cycleStartDate(
-              subscription.startDate,
-              subscription.renewalDate,
-              subscription.billingFrequency,
-              subscription.renewalIntervalMonths,
-            ),
-            dueDate: subscription.renewalDate,
-            lastEvaluatedAt: asOf,
-          },
-        });
-        await this.audit.record(
-          {
-            actorType: options.actorId ? ActorType.USER : ActorType.SYSTEM,
-            actorId: options.actorId,
-            eventKey: 'renewal.case.created',
-            subjectType: 'RenewalCase',
-            subjectId: renewalCase.id,
-            newState: renewalCase,
-            metadata: { subscriptionId: subscription.id, trigger: options.trigger ?? 'scheduled' },
-            ipAddress: options.ipAddress,
-          },
-          tx,
-        );
-        return renewalCase;
-      });
+      const record = await this.prisma.$transaction((tx) => this.createCase(tx, subscription, options, asOf));
       return { id: record.id, created: true };
     } catch (error) {
       if (!this.isUniqueViolation(error)) throw error;
