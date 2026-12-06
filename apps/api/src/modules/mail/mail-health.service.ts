@@ -14,14 +14,15 @@ export class MailHealthService {
   constructor(private readonly prisma: PrismaService) {}
 
   async record(mailConfigurationId: string, status: HealthStatus, message: string): Promise<void> {
-    const config = await this.prisma.mailConfiguration.findUniqueOrThrow({
-      where: { id: mailConfigurationId },
-      select: { lastHealthStatus: true },
-    });
-    const now = new Date();
-    const changed = config.lastHealthStatus !== status;
-
     await this.prisma.$transaction(async (tx) => {
+      const live = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM mail_configurations WHERE id = ${mailConfigurationId} FOR UPDATE`;
+      if (!live.length) return;
+      const config = await tx.mailConfiguration.findUnique({
+        where: { id: mailConfigurationId }, select: { lastHealthStatus: true },
+      });
+      if (!config) return;
+      const now = new Date();
+      const changed = config.lastHealthStatus !== status;
       if (changed) {
         await tx.integrationHealthEvent.create({
           data: { integration: IntegrationKind.SMTP, status, message, mailConfigurationId },

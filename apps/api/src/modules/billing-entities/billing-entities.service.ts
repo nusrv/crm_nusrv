@@ -5,6 +5,7 @@ import type { MutationContext } from '../../common/mutation-context';
 import { throwMappedPrismaError } from '../../common/prisma-errors';
 import { PrismaService } from '../../database/prisma.service';
 import { readArchivedIssuerNumbering } from './issuer-numbering-history';
+import { retireMailbox } from '../mail/retire-mailbox';
 import { ActorType } from '../../generated/prisma/enums';
 import type { CreateBillingEntityDto, UpdateBillingEntityDto } from './billing-entities.dto';
 
@@ -137,9 +138,18 @@ export class BillingEntitiesService {
           { submissionLock: { not: null } }, { submissions: { some: { outcome: { in: ['PENDING', 'UNKNOWN'] } } } },
         ] } });
         if (pending) throw new ConflictException('Review pending or uncertain invoice submissions before deleting the issuer.');
-        if (await tx.mailConfiguration.count({ where: { billingEntityId: id } }) ||
-            await tx.joFotaraConnection.count({ where: { billingEntityId: id } })) {
-          throw new ConflictException('Remove this issuer’s mail and invoicing connections first.');
+        const mailboxes = await tx.mailConfiguration.findMany({ where: { billingEntityId: id }, select: { id: true } });
+        const connections = await tx.joFotaraConnection.findMany({ where: { billingEntityId: id }, select: { id: true, displayName: true } });
+        if (connections.length && await tx.fawtaraSubmission.count({ where: {
+          joFotaraConnectionId: { in: connections.map(connection => connection.id) }, outcome: { in: ['PENDING', 'UNKNOWN'] },
+        } })) throw new ConflictException('Review uncertain JoFotara submissions before deleting the issuer.');
+        for (const mailbox of mailboxes) await retireMailbox(tx, this.audit, mailbox.id, context);
+        for (const connection of connections) {
+          await tx.joFotaraConnection.delete({ where: { id: connection.id } });
+          await this.audit.record({ actorType: ActorType.USER, actorId: context.actorId,
+            eventKey: 'jofotara.connection_deleted', subjectType: 'JoFotaraConnection', subjectId: connection.id,
+            oldState: { ...connection, billingEntityId: id }, newState: { deleted: true },
+            metadata: { issuerDeleted: true }, ipAddress: context.ipAddress }, tx);
         }
         const readyRows = await tx.legacyImportRow.findMany({ where: { billingEntityId: id, status: 'READY_FOR_APPROVAL' }, select: { id: true, batchId: true } });
         if (readyRows.length) {
@@ -176,7 +186,7 @@ export class BillingEntitiesService {
           actorType: ActorType.USER, actorId: context.actorId, eventKey: 'billing_entity.deleted',
           subjectType: 'BillingEntity', subjectId: id,
           oldState: { id, code: record.code, name: record.name, customerCodePrefix: record.customerCodePrefix }, newState: { deleted: true },
-          metadata: { detachedCustomers: customers.count, detachedInvoices: invoices.count, detachedImportRows: imports.count, importRowsReturnedToReview: readyRows.length },
+          metadata: { detachedCustomers: customers.count, detachedInvoices: invoices.count, detachedImportRows: imports.count, importRowsReturnedToReview: readyRows.length, mailboxesDeleted: mailboxes.length, joFotaraConnectionsDeleted: connections.length },
           ipAddress: context.ipAddress,
         }, tx);
         return { id, deleted: true };

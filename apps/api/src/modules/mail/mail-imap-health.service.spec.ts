@@ -9,7 +9,8 @@ describe('MailImapHealthService', () => {
       void args;
       return Promise.resolve({ id: 'event-1' });
     });
-    const prisma = { integrationHealthEvent: { findFirst, create } };
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'config-1' }])), integrationHealthEvent: { findFirst, create } };
+    const prisma = { $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) };
     const service = new MailImapHealthService(prisma as never);
 
     await service.record('config-1', HealthStatus.DEGRADED, 'IMAP connection failed.');
@@ -26,7 +27,8 @@ describe('MailImapHealthService', () => {
   it('does not flood a new event when the last IMAP event already has the same status', async () => {
     const findFirst = jest.fn(() => Promise.resolve({ status: HealthStatus.HEALTHY }));
     const create = jest.fn(() => Promise.resolve({ id: 'event-1' }));
-    const prisma = { integrationHealthEvent: { findFirst, create } };
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'config-1' }])), integrationHealthEvent: { findFirst, create } };
+    const prisma = { $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) };
     const service = new MailImapHealthService(prisma as never);
 
     await service.record('config-1', HealthStatus.HEALTHY, 'IMAP sync succeeded.');
@@ -40,7 +42,8 @@ describe('MailImapHealthService', () => {
       return Promise.resolve(null);
     });
     const create = jest.fn(() => Promise.resolve({ id: 'event-1' }));
-    const prisma = { integrationHealthEvent: { findFirst, create } };
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'config-1' }])), integrationHealthEvent: { findFirst, create } };
+    const prisma = { $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) };
     const service = new MailImapHealthService(prisma as never);
 
     await service.record('config-1', HealthStatus.HEALTHY, 'first ever IMAP event');
@@ -52,14 +55,23 @@ describe('MailImapHealthService', () => {
     const findFirst = jest.fn(() => Promise.resolve(null));
     const create = jest.fn(() => Promise.resolve({ id: 'event-1' }));
     const mailConfigurationUpdate = jest.fn();
-    const prisma = {
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'config-1' }])),
       integrationHealthEvent: { findFirst, create },
       mailConfiguration: { update: mailConfigurationUpdate },
     };
+    const prisma = { $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) };
     const service = new MailImapHealthService(prisma as never);
 
     await service.record('config-1', HealthStatus.UNAVAILABLE, 'auth failed');
 
     expect(mailConfigurationUpdate).not.toHaveBeenCalled();
+  });
+  it('ignores a late IMAP health callback after deletion', async () => {
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve([])), integrationHealthEvent: { findFirst: jest.fn(), create: jest.fn() } };
+    const service = new MailImapHealthService({ $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) } as never);
+    await service.record('deleted', HealthStatus.DEGRADED, 'late result');
+    expect(tx.integrationHealthEvent.findFirst).not.toHaveBeenCalled();
+    expect(tx.integrationHealthEvent.create).not.toHaveBeenCalled();
   });
 });

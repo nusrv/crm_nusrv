@@ -28,15 +28,17 @@ export class MailImapHealthService {
     message: string,
     context?: Prisma.InputJsonValue,
   ): Promise<void> {
-    const lastEvent = await this.prisma.integrationHealthEvent.findFirst({
-      where: { mailConfigurationId, integration: IntegrationKind.IMAP },
-      orderBy: { createdAt: 'desc' },
-      select: { status: true },
-    });
-    if (lastEvent?.status === status) return;
-
-    await this.prisma.integrationHealthEvent.create({
-      data: { integration: IntegrationKind.IMAP, status, message, mailConfigurationId, context },
+    await this.prisma.$transaction(async (tx) => {
+      const live = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM mail_configurations WHERE id = ${mailConfigurationId} FOR UPDATE`;
+      if (!live.length) return;
+      const lastEvent = await tx.integrationHealthEvent.findFirst({
+        where: { mailConfigurationId, integration: IntegrationKind.IMAP },
+        orderBy: { createdAt: 'desc' }, select: { status: true },
+      });
+      if (lastEvent?.status === status) return;
+      await tx.integrationHealthEvent.create({
+        data: { integration: IntegrationKind.IMAP, status, message, mailConfigurationId, context },
+      });
     });
   }
 }
