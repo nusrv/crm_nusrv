@@ -1,4 +1,5 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { deleteLockedOutboxRows, type LockedOutboxRow } from '../mail/local-outbox-deletion';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { pageMetadata } from '../../common/page-query.dto';
 import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../database/prisma.service';
@@ -91,12 +92,18 @@ export class CommunicationThreadsService {
       });
       if (messageId && !messages.length) throw new NotFoundException('Message not found.');
       const ids = messages.map(row => row.id);
-      // Do not remove an independent sending record or its idempotency/evidence boundary.
-      // This restriction is temporary until linked outbox deletion has a durable replacement.
-      if (await tx.communicationOutbox.count({ where: { emailMessageId: { in: ids } } }) ||
-          await tx.operatorReplyOutbox.count({ where: messageId ? { emailMessageId: messageId } : { threadId } })) {
-        throw new ConflictException('This selection includes a message linked to a sending record. Its delivery history must be preserved.');
-      }
+      const renewalRows = await tx.$queryRaw<LockedOutboxRow[]>`
+        SELECT o.id, o.status, o.idempotency_key AS idempotencyKey, o.resend_of_id AS resendOfId,
+          o.smtp_uncertain AS smtpUncertain, o.attempts, o.email_message_id AS emailMessageId
+        FROM communication_outbox o JOIN email_messages e ON e.id = o.email_message_id
+        WHERE e.thread_id = ${threadId} AND (${messageId ?? null} IS NULL OR e.id = ${messageId ?? null}) FOR UPDATE`;
+      const operatorRows = await tx.$queryRaw<LockedOutboxRow[]>`
+        SELECT id, status, idempotency_key AS idempotencyKey, resend_of_id AS resendOfId,
+          smtp_uncertain AS smtpUncertain, attempts, email_message_id AS emailMessageId, actor_id AS actorId
+        FROM operator_reply_outbox WHERE thread_id = ${threadId}
+        AND (${messageId ?? null} IS NULL OR email_message_id = ${messageId ?? null}) FOR UPDATE`;
+      await deleteLockedOutboxRows(tx, this.audit, 'CommunicationOutbox', renewalRows, actorId);
+      await deleteLockedOutboxRows(tx, this.audit, 'OperatorReplyOutbox', operatorRows, actorId);
       for (const message of messages) {
         await this.audit.record({
           actorType: ActorType.USER, actorId, eventKey: 'communication.message.deleted',

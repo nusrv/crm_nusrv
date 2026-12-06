@@ -40,6 +40,11 @@ export class RenewalCasesController {
     return this.manual.markRead(id, messageId, req.user.id, false);
   }
   @Roles('ADMIN')
+  @Delete(':id/outbox/:outboxId')
+  removeOutbox(@Param('id') id: string, @Param('outboxId') outboxId: string, @Req() req: AuthenticatedRequest) {
+    return this.manual.removeOutbox(id, outboxId, req.user.id);
+  }
+  @Roles('ADMIN')
   @Get(':id/outbox/:outboxId/evidence')
   evidence(@Param('id') id: string, @Param('outboxId') outboxId: string) {
     return this.manual.evidence(id, outboxId);

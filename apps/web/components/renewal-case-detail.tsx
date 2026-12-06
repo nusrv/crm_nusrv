@@ -149,6 +149,17 @@ export function RenewalCaseDetail({
     }
   }
 
+  async function removeOutbox(outboxId: string) {
+    try {
+      await apiRequest(`/renewal-cases/${caseId}/outbox/${outboxId}`, { method: 'DELETE' });
+      setMessage('Sending record deleted.');
+      setError('');
+      await refreshCase().catch(() => setError('Sending record deleted, but the case could not be refreshed.'));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete sending record.');
+    }
+  }
+
   async function createRenewalInvoice() {
     try {
       await apiRequest(`/invoices/from-renewal/${caseId}`, { method: 'POST' });
@@ -179,6 +190,7 @@ export function RenewalCaseDetail({
           detail={detail}
           onMarkAction={runAction}
           onCreateRenewalInvoice={createRenewalInvoice}
+          onRemoveOutbox={removeOutbox}
         />
       )}
     </Modal>
@@ -192,6 +204,7 @@ function RenewalCaseBody({
   detail,
   onMarkAction,
   onCreateRenewalInvoice,
+  onRemoveOutbox,
 }: {
   canManage: boolean;
   prepareOnOpen: boolean;
@@ -199,6 +212,7 @@ function RenewalCaseBody({
   detail: RenewalCaseDetailData;
   onMarkAction: (path: string, successMessage: string) => void;
   onCreateRenewalInvoice: () => void;
+  onRemoveOutbox: (id: string) => Promise<void>;
 }) {
   const asOf = new Date().toISOString();
   const daysLeft = daysUntilDue(detail.dueDate, asOf);
@@ -332,7 +346,7 @@ function RenewalCaseBody({
                     <td>{workspaceStatus(entry.audience)}</td>
                     <td>{entry.recipient}{Array.isArray(entry.ccAddressesJson) && entry.ccAddressesJson.length > 0 && <p className="text-xs muted">CC: {entry.ccAddressesJson.join(', ')}</p>}</td>
                     <td>{entry.subject}</td>
-                    <td>{mailDispatchStatus(entry.status, entry.smtpUncertain)}{canManage && entry.audience === 'CUSTOMER' && <OutboundEvidenceControls path={`/renewal-cases/${detail.id}/outbox/${entry.id}`} onChanged={() => void onChanged().catch(() => undefined)} />}</td>
+                    <td>{mailDispatchStatus(entry.status, entry.smtpUncertain)}{canManage && entry.audience === 'CUSTOMER' && <OutboundEvidenceControls path={`/renewal-cases/${detail.id}/outbox/${entry.id}`} onChanged={() => void onChanged().catch(() => undefined)} />}{canManage && <button type="button" className="button-small danger" onClick={() => void onRemoveOutbox(entry.id)}>Delete sending record</button>}</td>
                   </tr>
                 ))}
               </tbody>

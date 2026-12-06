@@ -1,3 +1,4 @@
+import { deleteLockedOutboxRows, type LockedOutboxRow } from '../mail/local-outbox-deletion';
 import { summarizeSmtpEvidence } from '../mail/smtp-evidence-summary';
 import { projectReminderState } from './reminder-state';
 import { mailWorkersPaused } from '../mail/mail-worker-maintenance';
@@ -103,11 +104,11 @@ export class RenewalCasesService {
       if (!subscriptions.length) throw new NotFoundException('Subscription not found.');
       const cases = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM renewal_cases WHERE id = ${id} AND subscription_id = ${initial.subscriptionId} FOR UPDATE`;
       if (!cases.length) throw new NotFoundException('Renewal case not found.');
-      const outbox = await tx.$queryRaw<Array<{ id: string; status: string; smtpUncertain: number | boolean }>>`
-        SELECT id, status, smtp_uncertain AS smtpUncertain FROM communication_outbox WHERE renewal_case_id = ${id} FOR UPDATE`;
-      if (outbox.some(row => row.status === 'PROCESSING')) {
-        throw new ConflictException('A message is currently being sent. Retry deletion after the send attempt finishes.');
-      }
+      const outbox = await tx.$queryRaw<LockedOutboxRow[]>`
+        SELECT id, status, idempotency_key AS idempotencyKey, resend_of_id AS resendOfId,
+          smtp_uncertain AS smtpUncertain, attempts, email_message_id AS emailMessageId
+        FROM communication_outbox WHERE renewal_case_id = ${id} FOR UPDATE`;
+      await deleteLockedOutboxRows(tx, this.audit, 'CommunicationOutbox', outbox, context.actorId);
       const record = await tx.renewalCase.findUnique({ where: { id } });
       if (!record) throw new NotFoundException('Renewal case not found.');
       // Retain the independently issued invoice and its immutable snapshots.
@@ -116,7 +117,6 @@ export class RenewalCasesService {
         data: { sourceRenewalCaseId: null, renewalOfficialKey: null, revision: { increment: 1 } },
       });
       // The canonical EmailMessage, SMTP attempt evidence, audit and thread survive.
-      await tx.communicationOutbox.deleteMany({ where: { renewalCaseId: id } });
       await tx.renewalHold.deleteMany({ where: { renewalCaseId: id } });
       await tx.renewalEvaluationDecision.deleteMany({ where: { renewalCaseId: id } });
       await tx.renewalCase.delete({ where: { id } });
@@ -127,7 +127,7 @@ export class RenewalCasesService {
         subjectType: 'RenewalCycle', subjectId: `${record.subscriptionId}:${record.dueDate.toISOString().slice(0, 10)}`,
         oldState: record, newState: { deleted: true }, metadata: {
           renewalCaseId: id, detachedInvoices: invoices.count,
-          removedOutbox: outbox.map(row => ({ ...row, smtpUncertain: Boolean(row.smtpUncertain) })),
+          removedOutbox: outbox.map(row => ({ id: row.id, status: row.status, smtpUncertain: Boolean(row.smtpUncertain) })),
         }, ipAddress: context.ipAddress,
       }, tx);
       return { id, deleted: true };

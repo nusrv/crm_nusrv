@@ -155,6 +155,26 @@ export function CommunicationThreadDetail() {
     }
   }
 
+  async function removeSendingRecord(message: ThreadMessage) {
+    if (deleteLock.current || sending || resolving || reviewBusy) return;
+    const path = message.operatorOutboxId
+      ? `/communication-threads/${threadId}/outbox/${message.operatorOutboxId}`
+      : message.renewalOutboxId && thread?.renewalCase
+        ? `/renewal-cases/${thread.renewalCase.id}/outbox/${message.renewalOutboxId}` : null;
+    if (!path) return;
+    deleteLock.current = true;
+    setDeleting(true);
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest(path, { method: 'DELETE' });
+      setNotice('Sending record deleted. Message retained.');
+      await load().catch(() => setError('Sending record deleted, but the conversation could not be refreshed.'));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete sending record.');
+    } finally { setDeleting(false); deleteLock.current = false; }
+  }
+
   async function markRead(message: ThreadMessage) {
     if (reviewBusy) return;
     setReviewBusy(true);
@@ -229,6 +249,7 @@ export function CommunicationThreadDetail() {
               <p className="mt-2 whitespace-pre-wrap">{message.bodyText}</p>
               {message.direction === 'INBOUND' && <p>{message.reviewedAt ? 'Read' : 'Unread'} {canReview && <button className="button-small" type="button" disabled={reviewBusy} onClick={() => void markRead(message)}>{message.reviewedAt ? 'Mark unread' : 'Mark read'}</button>}</p>}
               {canReview && <button className="button-small danger" type="button" disabled={deleting || sending || resolving || reviewBusy} onClick={() => void remove(message.id)}>Delete message</button>}
+              {canReview && (message.operatorOutboxId || (message.renewalOutboxId && thread.renewalCase)) && <button type="button" className="button-small danger" disabled={deleting || sending || resolving || reviewBusy} onClick={() => void removeSendingRecord(message)}>Delete sending record</button>}
               {message.deliveryStatus && <p>{mailDispatchStatus(message.deliveryStatus, message.deliveryUncertain)}</p>}
               {message.deliveryError && <p className="danger">{message.deliveryError}</p>}
               {canReview && message.operatorOutboxId && <OutboundEvidenceControls path={`/communication-threads/${threadId}/outbox/${message.operatorOutboxId}`} onChanged={() => void load().catch(() => undefined)} />}

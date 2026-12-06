@@ -1,3 +1,4 @@
+import { isDeletedOutboxRequest } from '../mail/local-outbox-deletion';
 import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service';
@@ -520,6 +521,7 @@ export class RenewalEngineService {
       const queued = await this.prisma.$transaction(async (tx) => {
         const present = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM renewal_cases WHERE id = ${input.renewalCaseId} FOR UPDATE`;
         if (!present.length) return false;
+        if (await isDeletedOutboxRequest(tx, 'CommunicationOutbox', idempotencyKey)) return false;
         // A rule may have been deleted after the evaluator loaded its configuration.
         if (input.reminderRuleId && !(await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM reminder_rules WHERE id = ${input.reminderRuleId} AND enabled = TRUE FOR UPDATE`).length) return false;
         if (input.notificationRuleId && !(await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM notification_rules WHERE id = ${input.notificationRuleId} AND enabled = TRUE FOR UPDATE`).length) return false;

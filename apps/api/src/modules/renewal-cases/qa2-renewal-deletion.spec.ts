@@ -10,7 +10,7 @@ describe('QA2 renewal deletion', () => {
     const tx = {
       $queryRaw: jest.fn<() => Promise<unknown[]>>()
         .mockResolvedValueOnce([{ id: 's' }]).mockResolvedValueOnce([{ id: 'r' }])
-        .mockResolvedValueOnce([{ id: 'out', status, smtpUncertain: 0 }]),
+        .mockResolvedValueOnce([{ id: 'out', status, smtpUncertain: 0, idempotencyKey: 'key', resendOfId: null, attempts: 1, emailMessageId: 'm' }]),
       renewalCase: { findUnique: jest.fn(() => Promise.resolve(record)), delete: jest.fn() },
       invoice: { updateMany: jest.fn(() => Promise.resolve({ count: 1 })) },
       communicationOutbox: { deleteMany: jest.fn() },

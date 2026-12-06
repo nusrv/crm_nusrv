@@ -1,3 +1,4 @@
+import { deleteLockedOutboxRows, isDeletedOutboxRequest, type LockedOutboxRow } from '../mail/local-outbox-deletion';
 import { summarizeSmtpEvidence } from '../mail/smtp-evidence-summary';
 import { outboundMailboxEvidence } from '../mail/outbound-mailbox-evidence';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
@@ -51,6 +52,20 @@ export class OperatorReplyService {
     return this.attemptQueueReply(input, 0);
   }
 
+  async removeOutbox(threadId: string, outboxId: string, actorId: string) {
+    return this.prisma.$transaction(async tx => {
+      const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM communication_threads WHERE id = ${threadId} FOR UPDATE`;
+      if (!parent.length) throw new NotFoundException('Communication thread not found.');
+      const rows = await tx.$queryRaw<LockedOutboxRow[]>`
+        SELECT id, status, idempotency_key AS idempotencyKey, resend_of_id AS resendOfId,
+          smtp_uncertain AS smtpUncertain, attempts, email_message_id AS emailMessageId, actor_id AS actorId
+        FROM operator_reply_outbox WHERE id = ${outboxId} AND thread_id = ${threadId} FOR UPDATE`;
+      if (!rows.length) throw new NotFoundException('Reply not found.');
+      await deleteLockedOutboxRows(tx, this.audit, 'OperatorReplyOutbox', rows, actorId);
+      return { id: outboxId, deleted: true };
+    });
+  }
+
   async evidence(threadId: string, outboxId: string) {
     const row = await this.prisma.operatorReplyOutbox.findFirst({
       where: { id: outboxId, threadId },
@@ -73,6 +88,11 @@ export class OperatorReplyService {
     const idempotencyKey = parsed.data.idempotencyKey;
     try {
       return await this.prisma.$transaction(async (tx) => {
+        const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM communication_threads WHERE id = ${threadId} FOR UPDATE`;
+        if (!parent.length) throw new NotFoundException('Communication thread not found.');
+        if (await isDeletedOutboxRequest(tx, 'OperatorReplyOutbox', idempotencyKey, actorId, outboxId)) {
+          throw new ConflictException('This sending request was deleted. Prepare a new reply.');
+        }
         const prior = await tx.operatorReplyOutbox.findUnique({ where: { actorId_idempotencyKey: { actorId, idempotencyKey } } });
         if (prior) {
           if (prior.resendOfId !== outboxId || prior.threadId !== threadId)
@@ -194,6 +214,11 @@ export class OperatorReplyService {
 
     try {
       const created = await this.prisma.$transaction(async (tx) => {
+        const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM communication_threads WHERE id = ${thread.id} FOR UPDATE`;
+        if (!parent.length) throw new NotFoundException('Communication thread not found.');
+        if (await isDeletedOutboxRequest(tx, 'OperatorReplyOutbox', input.idempotencyKey, input.actorId)) {
+          throw new ConflictException('This sending request was deleted. Prepare a new reply.');
+        }
         const emailMessage = await tx.emailMessage.create({
           data: {
             threadId: thread.id,

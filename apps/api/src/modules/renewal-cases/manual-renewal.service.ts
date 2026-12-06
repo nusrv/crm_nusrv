@@ -1,3 +1,4 @@
+import { deleteLockedOutboxRows, isDeletedOutboxRequest, type LockedOutboxRow } from '../mail/local-outbox-deletion';
 import { summarizeSmtpEvidence } from '../mail/smtp-evidence-summary';
 import { outboundMailboxEvidence } from '../mail/outbound-mailbox-evidence';
 import { randomUUID, createHash } from 'node:crypto';
@@ -195,6 +196,20 @@ export class ManualRenewalService {
     });
   }
 
+  async removeOutbox(id: string, outboxId: string, actorId: string) {
+    return this.prisma.$transaction(async tx => {
+      const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM renewal_cases WHERE id = ${id} FOR UPDATE`;
+      if (!parent.length) throw new NotFoundException('Renewal case not found.');
+      const rows = await tx.$queryRaw<LockedOutboxRow[]>`
+        SELECT id, status, idempotency_key AS idempotencyKey, resend_of_id AS resendOfId,
+          smtp_uncertain AS smtpUncertain, attempts, email_message_id AS emailMessageId
+        FROM communication_outbox WHERE id = ${outboxId} AND renewal_case_id = ${id} FOR UPDATE`;
+      if (!rows.length) throw new NotFoundException('Message not found.');
+      await deleteLockedOutboxRows(tx, this.audit, 'CommunicationOutbox', rows, actorId);
+      return { id: outboxId, deleted: true };
+    });
+  }
+
   async evidence(id: string, outboxId: string) {
     const row = await this.prisma.communicationOutbox.findFirst({
       where: { id: outboxId, renewalCaseId: id },
@@ -271,6 +286,9 @@ export class ManualRenewalService {
     caseId: string; customerId: string; subscriptionId: string; recipient: RenewalRecipient; ccAddresses: string[]; actorId: string;
     key: string; purpose: Purpose; revision: number | null; subject: string; body: string; resendOfId?: string;
   }): Promise<CommunicationOutbox> {
+    if (await isDeletedOutboxRequest(tx, 'CommunicationOutbox', input.key, null, input.resendOfId)) {
+      throw new ConflictException('This sending request was deleted. Prepare a new message.');
+    }
     const outboxId = randomUUID();
     const audit = await this.audit.record({
       actorType: ActorType.USER, actorId: input.actorId,

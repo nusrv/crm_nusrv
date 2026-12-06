@@ -72,6 +72,7 @@ function harness(overrides: {
   });
   const communicationThreadUpdate = jest.fn(() => Promise.resolve({}));
   const tx = {
+    $queryRaw: jest.fn(() => Promise.resolve([{ id: 'thread-1' }])),
     emailMessage: { create: emailMessageCreate },
     operatorReplyOutbox: { create: outboxCreate },
     communicationThread: { update: communicationThreadUpdate },

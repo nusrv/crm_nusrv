@@ -78,6 +78,11 @@ export class CommunicationThreadsController {
   unread(@Param('threadId') threadId: string, @Param('messageId') messageId: string, @Req() request: AuthenticatedRequest) { return this.threads.markRead(threadId, messageId, request.user.id, false); }
 
   @Roles('ADMIN')
+  @Delete(':threadId/outbox/:outboxId')
+  removeOutbox(@Param('threadId') threadId: string, @Param('outboxId') outboxId: string, @Req() request: AuthenticatedRequest) {
+    return this.replies.removeOutbox(threadId, outboxId, request.user.id);
+  }
+  @Roles('ADMIN')
   @Get(':threadId/outbox/:outboxId/evidence')
   evidence(@Param('threadId') threadId: string, @Param('outboxId') outboxId: string) {
     return this.replies.evidence(threadId, outboxId);
