@@ -301,7 +301,7 @@ export function SubscriptionModal({
       setEditing(saved);
       saveState.markSaved();
       setError('');
-      setMessage('Subscription saved and audited.');
+      setMessage('Subscription saved.');
       onSaved(saved.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Save failed.');
@@ -329,7 +329,7 @@ export function SubscriptionModal({
         { method: 'POST' },
       );
       setError('');
-      setMessage('Invoice draft created from the saved subscription snapshot.');
+      setMessage('Invoice created.');
       router.push(`/dashboard/invoices/${invoice.id}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Invoice creation failed.');

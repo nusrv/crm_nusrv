@@ -127,6 +127,7 @@ assert(!draftHtml.includes('DRAFT / NOT OFFICIAL'));
 assert(draftHtml.includes('Seller Address'));
 assert(draftHtml.includes('12345678'));
 assert(!draftHtml.includes('Official JoFotara QR'));
+assert(draftHtml.includes('class="personal-invoice-qr"'), 'Reserve identical QR space without a fabricated image');
 assert(draftHtml.includes('personal-invoice-document'));
 assert(!draftHtml.includes('Layout proposal'));
 assert(!draftHtml.includes('Not issued'));
@@ -145,6 +146,7 @@ const officialPersonal = view({
 const officialPersonalHtml = render(officialPersonal);
 assert(officialPersonalHtml.includes('personal-invoice-document'));
 assert(officialPersonalHtml.includes('Official JoFotara QR'));
+assert(officialPersonalHtml.includes('class="personal-invoice-qr"'));
 assert(officialPersonalHtml.includes('OFFICIAL-1'));
 assert(officialPersonalHtml.includes('OFFICIAL-UUID'));
 assert(officialPersonalHtml.includes('Seller Legal Name'));

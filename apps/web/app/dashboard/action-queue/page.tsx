@@ -71,15 +71,15 @@ export default function ActionQueuePage() {
       description="Review recorded delivery evidence and uncertain SMTP attempts. Resolving a follow-up records your review only; it does not send email or change a renewal decision."
       actions={<Link className="button-secondary" href="/dashboard/communications">Communication Center</Link>} />
     <Notice message={error} />
-    {result?.enabled === false ? <section className="panel">Action queue is inactive pending release validation.</section> :
+    {result?.enabled === false ? <section className="panel">Action queue is currently disabled.</section> :
       <section className="panel">
         <div className="toolbar">
-          <select aria-label="Evidence lane" disabled={busy || selection !== null} value={lane}
+          <select aria-label="Message review type" disabled={busy || selection !== null} value={lane}
             onChange={e => { setResult(null); setLane(e.target.value as Lane); setPage(1); }}>
-            <option value="FOLLOW_UP">Corroborated DSN follow-ups</option>
-            <option value="REVIEW_ONLY">Untrusted transport reports</option>
-            <option value="UNCERTAIN_COMMUNICATION">Uncertain renewal communication</option>
-            <option value="UNCERTAIN_REPLY">Uncertain operator replies</option>
+            <option value="FOLLOW_UP">Delivery failure follow-ups</option>
+            <option value="REVIEW_ONLY">Unverified delivery reports</option>
+            <option value="UNCERTAIN_COMMUNICATION">Renewal messages requiring review</option>
+            <option value="UNCERTAIN_REPLY">Replies requiring review</option>
           </select>
           {lane === 'FOLLOW_UP' && <select aria-label="Task status" disabled={busy || selection !== null} value={status}
             onChange={e => { setResult(null); setStatus(e.target.value as 'OPEN' | 'RESOLVED'); setPage(1); }}>
@@ -92,19 +92,25 @@ export default function ActionQueuePage() {
         <div className="table-wrap mt-4"><table className="data-table">
           <thead><tr><th>{lane === 'REVIEW_ONLY' ? 'Report sender / recorded identity' : 'Recipient / recorded identity'}</th><th>Evidence / status</th><th>Action</th></tr></thead>
           <tbody>{result?.items.map(item => <tr key={item.id}>
-            <td><strong>{item.recipient}</strong><div className="muted text-xs">{item.mailConfiguration?.label ?? item.id}</div>
+            <td><strong>{item.recipient}</strong>{item.mailConfiguration?.label && <div className="muted text-xs">{item.mailConfiguration.label}</div>}
               {item.subject && <div>{item.subject}</div>}
-              {item.reason && <div>{item.reason} · {item.folder} · UID {item.uidValidity}/{item.uid}</div>}
-              {item.bodyText !== undefined && <details><summary>Untrusted text</summary><pre className="whitespace-pre-wrap break-all">{item.bodyText}</pre><div className="text-xs break-all">Fetched bytes SHA-256: {item.sourceSha256}</div></details>}
-              {item.subjectId && <div className="muted text-xs">{item.subjectType}: {item.subjectId}</div>}
-              {item.attemptId && <div className="muted text-xs">Attempt: {item.attemptId}</div>}
-              {item.originalMessageId && <div className="muted text-xs break-all">{item.originalMessageId}</div>}
+              {item.reason && <div>{workspaceStatus(item.reason)}</div>}
+              {item.bodyText !== undefined && <details><summary>Unverified report</summary><pre className="whitespace-pre-wrap break-all">{item.bodyText}</pre></details>}
+              <details className="muted text-xs"><summary>Advanced</summary>
+                {item.folder && <div>Folder: {item.folder} · UID {item.uidValidity}/{item.uid}</div>}
+                {item.sourceSha256 && <div className="break-all">File checksum: {item.sourceSha256}</div>}
+                {item.subjectId && <div>{item.subjectType}: {item.subjectId}</div>}
+                {item.attemptId && <div>Attempt: {item.attemptId}</div>}
+                {item.originalMessageId && <div className="break-all">{item.originalMessageId}</div>}
+                <div>Record ID: {item.id}</div>
+              </details>
             </td>
             <td>{lane === 'UNCERTAIN_COMMUNICATION' || lane === 'UNCERTAIN_REPLY' ? mailDispatchStatus(item.status, true) : workspaceStatus(item.status)}<div className="muted text-xs">{new Date(item.lastAttemptAt ?? item.createdAt).toLocaleString()}</div>
               {item._count && <div>{item._count.observations} observation(s)</div>}
               {item.observations?.map(o => <div className="muted text-xs" key={o.id}>{o.enhancedStatus} · {o.folder} · {new Date(o.createdAt).toLocaleString()}</div>)}
               {item.resolutionReason && <div>{item.resolutionReason}</div>}
-              {item.resolvedById && <div className="muted text-xs">Resolved by {item.resolvedById} {item.resolvedAt && new Date(item.resolvedAt).toLocaleString()}</div>}
+              {item.resolvedAt && <div className="muted text-xs">Reviewed {new Date(item.resolvedAt).toLocaleString()}</div>}
+              {item.resolvedById && <details className="muted text-xs"><summary>Reviewer details</summary>{item.resolvedById}</details>}
             </td>
             <td>{lane === 'FOLLOW_UP' && item.status === 'OPEN' ?
               <button type="button" disabled={busy || selection !== null} className="button-secondary" onClick={() => { setSelection(item); setReason(''); }}>Review / resolve</button> :

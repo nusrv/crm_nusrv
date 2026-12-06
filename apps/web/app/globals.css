@@ -304,16 +304,6 @@ tbody tr:last-child td {
   padding: 15mm;
   position: relative;
 }
-.invoice-draft-banner {
-  border: 2px solid #a83333;
-  color: #a83333;
-  font-size: 0.78rem;
-  font-weight: 800;
-  letter-spacing: 0.18em;
-  margin-bottom: 1rem;
-  padding: 0.55rem;
-  text-align: center;
-}
 .invoice-document-header,
 .invoice-meta-grid,
 .invoice-footer-grid {
@@ -802,7 +792,7 @@ tbody tr:last-child td {
 .personal-invoice-parties h2 span { float: right; }
 .personal-invoice-name { font-weight: 700; font-size: 12pt; }
 .personal-invoice-logo { max-width: 32mm; max-height: 16mm; object-fit: contain; }
-.personal-invoice-qr { display: flex; justify-content: flex-end; margin: 2mm 0; break-inside: avoid; }
+.personal-invoice-qr { display: flex; justify-content: flex-end; min-height: 34mm; margin: 2mm 0; break-inside: avoid; }
 .personal-invoice-qr img { width: 34mm; height: 34mm; object-fit: contain; }
 .personal-invoice-document .nusrv-items { margin-top: 6mm; }
 .personal-invoice-document .nusrv-items th { border-top: 1px solid #263c43; border-bottom: 1px solid #263c43; }

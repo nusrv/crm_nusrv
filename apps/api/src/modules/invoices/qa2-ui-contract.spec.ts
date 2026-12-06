@@ -34,4 +34,17 @@ describe('QA2 operational UI contracts', () => {
       expect(source).toContain('Delete');
     }
   });
+  it('reserves personal-invoice QR space without draft markers or an artificial QR', () => {
+    const source = component('invoice-renderer.tsx');
+    const styles = readFileSync(join(process.cwd(), '..', 'web', 'app', 'globals.css'), 'utf8');
+    expect(source).toContain('<div className="personal-invoice-qr">');
+    expect(styles).toMatch(/\.personal-invoice-qr\s*\{[^}]*min-height:\s*34mm/);
+    expect(styles).not.toContain('.invoice-draft-banner');
+  });
+  it('exposes deletion of individual import rows and renewal settings without development job identifiers', () => {
+    expect(component('legacy-import-manager.tsx')).toContain('/legacy-import/rows/${row.id}');
+    expect(component('renewal-settings-manager.tsx')).toContain("method: 'DELETE'");
+    expect(component('renewal-settings-manager.tsx')).not.toContain('BullMQ job');
+    expect(component('access-overview.tsx')).toContain("action === 'delete' ? 'DELETE' : 'POST'");
+  });
 });

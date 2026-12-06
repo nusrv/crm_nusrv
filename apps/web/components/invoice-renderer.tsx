@@ -81,12 +81,12 @@ export function InvoiceRenderer({ invoice }: { invoice: InvoiceView }) {
               <p>{invoice.customerAddressSnapshot} {invoice.customerCountrySnapshot}</p>
             </section>
           </div>
-          {official && invoice.fawtaraQrImageDataUrl && (
-            <div className="personal-invoice-qr">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
+          <div className="personal-invoice-qr">
+            {official && invoice.fawtaraQrImageDataUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
               <img src={invoice.fawtaraQrImageDataUrl} alt="Official JoFotara QR" />
-            </div>
-          )}
+            )}
+          </div>
         </header>
       ) : (
       <header className="nusrv-header">
@@ -140,7 +140,7 @@ export function InvoiceRenderer({ invoice }: { invoice: InvoiceView }) {
           )}
           <h2>{invoice.customerNameEnSnapshot || invoice.customerNameArSnapshot}</h2>
           <p>{invoice.customerNameEnSnapshot && invoice.customerNameArSnapshot}</p>
-          <p>{invoice.customerPhoneSnapshot}</p>
+          {invoice.customerPhoneSnapshot && <p>Phone Number: {invoice.customerPhoneSnapshot}</p>}
           <p>
             {invoice.customerAddressSnapshot} {invoice.customerCountrySnapshot}
           </p>

@@ -165,7 +165,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
             })),
           }),
         }),
-      'Draft saved. Totals were recalculated on the server.',
+      'Invoice saved. Totals updated.',
     );
     setPreflight(null);
   }
@@ -521,12 +521,11 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
             <label className="field">
               <span>Official status</span>
               <select defaultValue="SUBMITTED" name="fawtaraStatus">
-                <option>SUBMITTED</option>
-                <option>ALREADY_SUBMITTED</option>
+                <option value="SUBMITTED">Submitted</option>
+                <option value="ALREADY_SUBMITTED">Already submitted</option>
               </select>
             </label>
             <Field label="Official EINV number" name="invoiceNumber" required />
-            <Field label="Official UUID (if available)" name="invoiceUuid" />
             <Field
               label="Acceptance date"
               name="acceptedAt"
@@ -558,6 +557,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
             />
             <details className="field-wide">
               <summary>Additional official details</summary>
+              <Field label="Official UUID (if available)" name="invoiceUuid" />
               <label className="field">
                 <span>QR payload (optional)</span>
                 <textarea name="qrPayload" rows={3} />
@@ -586,7 +586,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
                 onClick={() =>
                   void run(
                     () => apiRequest(`/invoices/${invoiceId}/return-to-draft`, { method: 'POST' }),
-                    'Invoice returned to DRAFT.',
+                    'Invoice returned to draft.',
                   )
                 }
                 type="button"
@@ -634,7 +634,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
             onClick={() =>
               void run(
                 () => apiRequest(`/invoices/${invoiceId}/return-to-draft`, { method: 'POST' }),
-                'Invoice returned to DRAFT for correction.',
+                'Invoice returned to draft for correction.',
               )
             }
             type="button"

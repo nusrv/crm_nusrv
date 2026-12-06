@@ -314,12 +314,12 @@ export function RenewalCasesManager() {
     setReconcileSubmitting(true); setError(''); setNotice('');
     try {
       const job = await apiRequest<{ jobId: string }>('/renewal-engine/reconcile', { method: 'POST' });
-      if (!job.jobId) throw new Error('Reconciliation was not queued.');
+      if (!job.jobId) throw new Error('Unable to start renewal refresh.');
       reconcileDeadline.current = Date.now() + 5 * 60 * 1000;
       setReconcileJobId(job.jobId);
-      setNotice('Renewal reconciliation queued. No email will be sent.');
+      setNotice('Refreshing renewals. No email will be sent.');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to queue renewal reconciliation.');
+      setError(cause instanceof Error ? cause.message : 'Unable to refresh renewals.');
     } finally {
       reconcileLock.current = false; setReconcileSubmitting(false);
     }
@@ -334,23 +334,23 @@ export function RenewalCasesManager() {
         const result = await apiRequest<{ status: string; casesCreated?: number; limitReached?: boolean }>(`/renewal-engine/reconcile/${encodeURIComponent(reconcileJobId)}`);
         if (disposed) return;
         if (result.status === 'COMPLETED') {
-          setNotice(`Renewal reconciliation completed. ${result.casesCreated ?? 0} new cases.${result.limitReached ? ' More cases may remain; periodic reconciliation will continue.' : ''} No email was sent by this operation.`);
+          setNotice(`Renewals refreshed. ${result.casesCreated ?? 0} new cases.${result.limitReached ? ' More cases may appear shortly.' : ''} No email was sent.`);
           setReconcileJobId(null);
-          await Promise.all([load(), loadSummary()]).catch(() => setError('Reconciliation completed, but the list could not be refreshed.'));
+          await Promise.all([load(), loadSummary()]).catch(() => setError('Renewals updated, but the list could not be refreshed.'));
         } else if (result.status === 'QUEUED') {
           if (Date.now() >= reconcileDeadline.current) {
-            setNotice('Reconciliation is still pending. Refresh the page later to see new cases.');
+            setNotice('Renewal refresh is still in progress.');
             setReconcileJobId(null);
           } else {
             timer = setTimeout(() => void check(), 2000);
           }
         } else {
-          setNotice(''); setError('Renewal reconciliation did not complete or its job is no longer available.');
+          setNotice(''); setError('Renewal refresh did not complete.');
           setReconcileJobId(null);
         }
       } catch (cause) {
         if (!disposed) {
-          setNotice(''); setError(cause instanceof Error ? cause.message : 'Unable to check reconciliation status.');
+          setNotice(''); setError(cause instanceof Error ? cause.message : 'Unable to check renewal refresh status.');
           setReconcileJobId(null);
         }
       }
