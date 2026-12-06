@@ -98,6 +98,32 @@ export class StaffService {
     });
   }
 
+  // Physical deletion of an independent staff account; preserve existing activity attribution.
+  remove(principal: AuthenticatedUser, id: string, input: ReauthenticateDto) {
+    return this.prisma.$transaction(async tx => {
+      const actor = await this.authorize(tx, principal, input);
+      if (actor.id === id) throw new BadRequestException('You cannot delete your own account.');
+      const target = await this.target(tx, id);
+      if (target.active) {
+        const count = await tx.user.count({ where: { active: true, roles: { some: { role: { code: 'ADMIN' } } } } });
+        const targetAdmin = await tx.userRole.count({ where: { userId: id, role: { code: 'ADMIN' } } });
+        if (targetAdmin && count <= 1) throw new ConflictException('At least one active administrator is required.');
+      }
+      // The following relations retain the historical identity of their human operator.
+      if (await tx.legacyImportBatch.count({ where: { uploadedById: id } }) ||
+          await tx.legacyImportRow.count({ where: { approvedById: id } }) ||
+          await tx.renewalHold.count({ where: { OR: [{ createdById: id }, { releasedById: id }] } }) ||
+          await tx.classificationReview.count({ where: { reviewerId: id } }) ||
+          await tx.operatorReplyOutbox.count({ where: { actorId: id } })) {
+        throw new ConflictException('This account has recorded activity that requires its identity. Disable it to retain the activity history.');
+      }
+      // UserRole, AuthSession and UserMfaMethod cascade; assigned renewal cases become unassigned.
+      await tx.user.delete({ where: { id } });
+      await this.event(tx, actor.id, id, 'identity.staff_deleted', { email: target.email, displayName: target.displayName, active: target.active });
+      return { id, deleted: true };
+    });
+  }
+
   async reset(principal: AuthenticatedUser, id: string, input: ReauthenticateDto) {
     const temporaryPassword = randomBytes(24).toString('base64url');
     const passwordHash = await hash(temporaryPassword);

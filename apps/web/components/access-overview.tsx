@@ -7,7 +7,7 @@ import { PageHeading } from './page-heading';
 import { apiRequest } from '../lib/api';
 
 type Staff = { id: string; email: string; displayName: string; active: boolean; mfaEnabled: boolean; passwordChangeRequired: boolean; roles: { role: { code: string } }[] };
-type Action = 'create' | 'active' | 'reset' | 'password' | 'start' | 'confirm' | 'disable';
+type Action = 'create' | 'active' | 'delete' | 'reset' | 'password' | 'start' | 'confirm' | 'disable';
 type Result = { temporaryPassword?: string; secret?: string; account?: string; issuer?: string; recoveryCodes?: string[]; reauthenticate?: boolean };
 
 export function AccessOverview() {
@@ -51,6 +51,8 @@ export function AccessOverview() {
       body.displayName = String(data.get('displayName') ?? '');
     } else if (action === 'active' && target) {
       path += '/' + target.id + '/active'; body.active = !target.active;
+    } else if (action === 'delete' && target) {
+      path += '/' + target.id;
     } else if (action === 'reset' && target) {
       path += '/' + target.id + '/reset';
     } else if (action === 'password') {
@@ -63,8 +65,8 @@ export function AccessOverview() {
     else return;
     lock.current = true; setPending(true); setError(''); setNotice('');
     try {
-      const response = await apiRequest<Result>(path, { method: 'POST', body: JSON.stringify(body) });
-      form.reset(); setResult(response); setAction(null); setTarget(null); setNotice('Saved successfully.');
+      const response = await apiRequest<Result>(path, { method: action === 'delete' ? 'DELETE' : 'POST', body: JSON.stringify(body) });
+      form.reset(); setResult(response); setAction(null); setTarget(null); setNotice(action === 'delete' ? 'Account deleted.' : 'Saved successfully.');
       if (!response.reauthenticate && !response.secret) {
         try { setStaff(await apiRequest<Staff[]>('/staff')); } catch { setNotice('Saved successfully. Reload the page to refresh the staff list.'); }
       }
@@ -83,7 +85,7 @@ export function AccessOverview() {
   const protectedResult = Boolean(result?.temporaryPassword || result?.recoveryCodes || result?.reauthenticate);
   const disabled = pending || protectedResult;
   const actionLabel: Record<Action, string> = { create: 'Create ADMIN account', active: target?.active ? 'Disable account' : 'Activate account',
-    reset: 'Reset password and authenticator', password: 'Change password', start: 'Set up authenticator', confirm: 'Confirm authenticator', disable: 'Disable authenticator' };
+    delete: 'Delete account', reset: 'Reset password and authenticator', password: 'Change password', start: 'Set up authenticator', confirm: 'Confirm authenticator', disable: 'Disable authenticator' };
   return (
     <>
       <PageHeading title="Users / Roles" description="Individual staff accounts, administrator access and account security. No public registration." />
@@ -107,7 +109,7 @@ export function AccessOverview() {
             <td>{row.displayName}<div className="muted text-xs">{row.email}</div></td>
             <td>{row.roles.map(r => r.role.code).join(', ')}</td><td>{row.active ? 'Active' : 'Disabled'}{row.passwordChangeRequired && <div className="text-xs">Password change required</div>}</td>
             <td>{row.mfaEnabled ? 'Enabled' : 'Off'}</td>
-            <td>{row.id === user.id ? 'Current operator' : <div className="flex flex-wrap gap-2"><button className="btn" disabled={disabled} onClick={() => open('active', row)}>{row.active ? 'Disable' : 'Activate'}</button><button className="btn" disabled={disabled} onClick={() => open('reset', row)}>Reset access</button></div>}</td>
+            <td>{row.id === user.id ? 'Current operator' : <div className="flex flex-wrap gap-2"><button className="btn" disabled={disabled} onClick={() => open('active', row)}>{row.active ? 'Disable' : 'Activate'}</button><button className="btn" disabled={disabled} onClick={() => open('reset', row)}>Reset access</button><button className="button-small danger" type="button" disabled={disabled} onClick={() => open('delete', row)}>Delete</button></div>}</td>
           </tr>)}</tbody>
         </table></div>
       </section>}
@@ -115,6 +117,7 @@ export function AccessOverview() {
         <h3 className="font-semibold">{actionLabel[action]}{target ? ' — ' + target.email : ''}</h3>
         {action === 'create' && <><label className="block">Name<input className="input" name="displayName" required maxLength={100} /></label><label className="block">Email<input className="input" name="email" type="email" required maxLength={254} /></label></>}
         {action === 'reset' && <p className="text-sm">This revokes existing sessions, clears the target’s authenticator and issues a new temporary password. Verify their identity before sharing it securely.</p>}
+        {action === 'delete' && <p className="text-sm">Permanently remove this account and its sign-in access. Recorded activity may require retaining the account.</p>}
         {action === 'active' && <p className="text-sm">Changing account access revokes all current sessions.</p>}
         {action === 'password' && <><label className="block">New password<input className="input" type="password" name="newPassword" required minLength={12} maxLength={128} autoComplete="new-password" /></label><label className="block">Confirm password<input className="input" type="password" name="confirmPassword" required minLength={12} maxLength={128} autoComplete="new-password" /></label></>}
         {action === 'confirm' && <label className="block">Six-digit code from the new authenticator<input className="input" name="enrollmentCode" required pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code" /></label>}
