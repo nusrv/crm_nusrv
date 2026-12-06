@@ -9,7 +9,6 @@ import { customerDisplayName } from '../lib/customer-name';
 import {
   daysLeftLabel,
   daysUntilDue,
-  reminderStatusLabel,
   urgencyOf,
   URGENCY_LABEL,
   type Urgency,
@@ -33,6 +32,7 @@ interface RenewalCase {
   clarificationPending: boolean;
   unreadReplyCount: number;
   reminderSummary: { acceptedCount: number; lastAcceptedAt: string | null; limited?: boolean };
+  reminderState?: { state: string; explanation: string };
   subscription: {
     id: string;
     subscriptionCode: string;
@@ -91,6 +91,19 @@ interface OutboxMessage {
   customer: { nameEn: string | null; nameAr: string | null };
   subscription: { name: string };
 }
+
+const REMINDER_STYLES: Record<string, { label: string; color: string }> = {
+  NOT_SENT: { label: 'Not sent', color: '#dc2626' },
+  QUEUED: { label: 'Queued', color: '#9ca3af' },
+  SENDING: { label: 'Sending', color: '#2563eb' },
+  SENT: { label: 'Sent', color: '#eab308' },
+  REPLIED: { label: 'Replied', color: '#16a34a' },
+  BLOCKED: { label: 'Blocked', color: '#f97316' },
+  RETRY_PENDING: { label: 'Retry pending', color: '#f97316' },
+  FAILED: { label: 'Failed', color: '#dc2626' },
+  UNCERTAIN: { label: 'Uncertain', color: '#9333ea' },
+  CANCELLED: { label: 'Cancelled', color: '#6b7280' },
+};
 
 const STATUS_OPTIONS = [
   'UPCOMING',
@@ -169,7 +182,9 @@ export function RenewalCasesManager() {
     dueTo,
   );
 
-  const load = useCallback(async () => {
+  const loadSequence = useRef(0);
+  const load = useCallback(async (refreshOnly = false) => {
+    const sequence = ++loadSequence.current;
     const params = new URLSearchParams({ pageSize: '50', page: String(page) });
     if (customerFilter) params.set('customerId', customerFilter);
     if (search) params.set('search', search);
@@ -184,6 +199,12 @@ export function RenewalCasesManager() {
     // plain arrays directly, unlike /renewal-cases and /communication-outbox, which both return
     // { data, meta }. See the /service-types crash this page had before for exactly what goes
     // wrong when that distinction is assumed wrong.
+    if (refreshOnly) {
+      const result = await apiRequest<PageResult<RenewalCase> & { asOf: string }>(`/renewal-cases?${params}`);
+      if (sequence !== loadSequence.current) return;
+      setCases(result.data ?? []); setMeta(result.meta); setAsOf(result.asOf);
+      return;
+    }
     const [caseResult, outboxResult, serviceTypeResult, packageResult, billingEntityResult] =
       await Promise.all([
         apiRequest<PageResult<RenewalCase> & { asOf: string }>(`/renewal-cases?${params}`),
@@ -195,6 +216,7 @@ export function RenewalCasesManager() {
     // Defensive fallback to [] on every array-typed state: a future endpoint contract drift
     // should degrade to an empty list here, never crash the page on a stray .map() over
     // undefined.
+    if (sequence !== loadSequence.current) return;
     setCases(caseResult.data ?? []);
     setMeta(caseResult.meta);
     setAsOf(caseResult.asOf ?? new Date().toISOString());
@@ -229,6 +251,17 @@ export function RenewalCasesManager() {
       // filtered table below (already guarded by its own error state) still works.
     });
   }, [loadSummary]);
+
+  useEffect(() => {
+    if (detailCaseId || holdTarget || outboxOpen || reconcileJobId) return;
+    let busy = false;
+    const timer = setInterval(() => {
+      if (busy || document.visibilityState !== 'visible') return;
+      busy = true;
+      void Promise.all([load(true), loadSummary()]).catch(() => { /* Keep last successful snapshot. */ }).finally(() => { busy = false; });
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [load, loadSummary, detailCaseId, holdTarget, outboxOpen, reconcileJobId]);
 
   useEffect(() => {
     let active = true;
@@ -613,11 +646,13 @@ export function RenewalCasesManager() {
                     <span className="status-pill">{workspaceStatus(renewalCase.status)}</span>
                   </td>
                   <td>
-                    {reminderStatusLabel(
-                      renewalCase.communicationOutbox[0],
-                      renewalCase._count.communicationOutbox,
-                    )}
-                    <p className="text-xs muted">SMTP accepted: {renewalCase.reminderSummary.limited ? 'at least ' : ''}{renewalCase.reminderSummary.acceptedCount} · Last: {renewalCase.reminderSummary.lastAcceptedAt ? new Date(renewalCase.reminderSummary.lastAcceptedAt).toLocaleString() : '—'}</p>
+                    <button type="button" className="inline-flex items-center gap-2 whitespace-nowrap text-sm"
+                      title={renewalCase.reminderState?.explanation ?? 'Status unavailable. Open details.'}
+                      onClick={() => { setPrepareOnOpen(false); setDetailCaseId(renewalCase.id); }}>
+                      <span aria-hidden="true" className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: (REMINDER_STYLES[renewalCase.reminderState?.state ?? 'UNCERTAIN'] ?? REMINDER_STYLES.UNCERTAIN)!.color }} />
+                      {(REMINDER_STYLES[renewalCase.reminderState?.state ?? 'UNCERTAIN'] ?? REMINDER_STYLES.UNCERTAIN)!.label}
+                    </button>
                   </td>
                   <td className="space-x-2 whitespace-nowrap">
                     <button
