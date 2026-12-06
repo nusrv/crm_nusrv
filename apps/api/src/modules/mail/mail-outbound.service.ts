@@ -16,6 +16,7 @@ import {
 } from '../../generated/prisma/enums';
 import { CustomerEmailResolutionService } from '../customers/customer-email-resolution.service';
 import { aggregateEffectiveHolds, isReminderEligible } from '../renewal-cases/renewal-policy';
+import { renewalRecipients } from '../renewal-cases/renewal-mail-recipient';
 import {
   MailConfigurationResolverService,
   type MailConfigurationResolution,
@@ -329,14 +330,10 @@ export class MailOutboundService {
       return { kind: 'cancel', reason: 'previous_attempt_accepted_by_smtp' };
     }
 
-    // P1 sends pin the selected contact identity. Older P0 rows retain address-only provenance.
+    // Revalidate the exact approved address and contact identity using the same rules as the draft.
     if (row.purpose) {
-      const selected = row.recipientContactId
-        ? await this.prisma.customerContact.findFirst({
-          where: { id: row.recipientContactId, customerId: row.customerId, email: row.recipient, active: true },
-          select: { id: true },
-        })
-        : (await this.emailResolution.resolvePrimaryRecipient(row.customerId))?.email === row.recipient;
+      const { options } = await renewalRecipients(this.prisma, this.emailResolution, row.customerId);
+      const selected = options.some(entry => entry.contactId === row.recipientContactId && entry.email === row.recipient);
       return selected
         ? { kind: 'eligible', mailConfiguration, recipient: row.recipient }
         : { kind: 'cancel', reason: 'selected_recipient_no_longer_registered' };
