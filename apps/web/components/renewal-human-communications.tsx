@@ -6,6 +6,7 @@ import { apiRequest } from '../lib/api';
 import { Notice } from './notice';
 
 type Recipient = { contactId: string | null; email: string; name: string | null; role: string };
+const recipientName = (recipient: Recipient | undefined) => recipient?.name?.trim() || (recipient?.role === 'BILLING' ? 'Accounts Team' : 'Customer');
 type Preview = {
   purpose: 'REMINDER' | 'CLARIFICATION';
   communicationRevision: number;
@@ -160,10 +161,22 @@ export function RenewalHumanCommunications({
           </div>
           <label className="field field-wide">
             <span>Registered recipient</span>
-            <select onChange={(event) => setRecipientIndex(Number(event.target.value))} required value={recipientIndex}>
+            <select onChange={(event) => {
+              const nextIndex = Number(event.target.value);
+              const previousGreeting = `Dear ${recipientName(preview.options[recipientIndex])},`;
+              const nextGreeting = `Dear ${recipientName(preview.options[nextIndex])},`;
+              if (preview.purpose === 'REMINDER') {
+                if (body.startsWith(previousGreeting + '\n')) {
+                  setBody(nextGreeting + body.slice(previousGreeting.length));
+                } else {
+                  setError('Recipient changed. Review the greeting in your edited message before sending.');
+                }
+              }
+              setRecipientIndex(nextIndex);
+            }} required value={recipientIndex}>
               <option value={-1} disabled>Choose a registered recipient</option>
               {preview.options.map((recipient, index) => (
-                <option key={recipient.contactId ?? recipient.email} value={index}>
+                <option key={`${recipient.contactId ?? 'email'}:${recipient.email}`} value={index}>
                   {recipient.email} · {recipient.name ?? recipient.role}
                 </option>
               ))}
