@@ -142,6 +142,7 @@ interface HarnessOptions {
    * call is never counted — only the ownership-guarded mutations that follow it are. */
   reclaimAfterGuardedCalls?: number;
   currentCycleAtAttempt?: boolean;
+  currentCycleAtSuccess?: boolean;
 }
 
 function buildHarness(options: HarnessOptions = {}) {
@@ -155,6 +156,7 @@ function buildHarness(options: HarnessOptions = {}) {
   let rowSequenceOverride: Row[] | null = null;
   let rowSequenceIndex = 0;
   let guardedCallCount = 0;
+  let cycleChecks = 0;
 
   const emailMessageCreate = jest.fn((args: { data: Record<string, unknown> }) => {
     void args;
@@ -239,7 +241,13 @@ function buildHarness(options: HarnessOptions = {}) {
   });
   const txLike = {
     renewalCase: { updateMany: renewalCaseUpdateMany },
-    $queryRaw: jest.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('?').includes('FROM subscriptions s') && options.currentCycleAtAttempt === false ? [] : [{ id: persisted.id }])),
+    $queryRaw: jest.fn((sql: TemplateStringsArray) => {
+      if (sql.join('?').includes('FROM subscriptions s')) {
+        const allowed = cycleChecks++ === 0 ? options.currentCycleAtAttempt : options.currentCycleAtSuccess;
+        if (allowed === false) return Promise.resolve([]);
+      }
+      return Promise.resolve([{ id: persisted.id }]);
+    }),
     communicationOutbox: { updateMany: communicationOutboxUpdateMany },
     emailMessage: { create: emailMessageCreate, update: emailMessageUpdate },
     integrationHealthEvent: { create: integrationHealthEventCreate },
@@ -1055,5 +1063,18 @@ describe('R6 SMTP attempt transaction fence', () => {
     expect(h.getPersistedRow()).toMatchObject({ status: 'CANCELLED', attempts: 0, smtpUncertain: false, lastError: 'subscription_or_issuer_changed_before_attempt' });
     expect(h.transport.send).not.toHaveBeenCalled();
     expect(h.audit.record.mock.calls.some(([event]) => event.eventKey === 'mail.send.attempt_started')).toBe(false);
+  });
+});
+
+describe('R6 in-flight historical SMTP acceptance', () => {
+  it('retains actual SMTP acceptance without advancing a superseded case', async () => {
+    const row = baseRow({ purpose: 'REMINDER', caseRevision: 3, recipientContactId: 'contact-1',
+      renewalCase: { id: 'case-1', status: 'UPCOMING', holds: [], clarificationPending: false, communicationRevision: 3 } });
+    const h = buildHarness({ row, currentCycleAtSuccess: false });
+    h.transport.send.mockResolvedValue({ source: 'smtp', responseCode: 250 });
+    expect(await h.service.processOne(row.id)).toBe('sent');
+    expect(h.getPersistedRow()).toMatchObject({ status: 'DELIVERED', attempts: 1, smtpUncertain: false });
+    expect(h.renewalCaseUpdateMany).not.toHaveBeenCalled();
+    expect(h.audit.record.mock.calls.some(([event]) => event.eventKey === 'mail.send.succeeded')).toBe(true);
   });
 });

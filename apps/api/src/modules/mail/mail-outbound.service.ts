@@ -562,13 +562,7 @@ export class MailOutboundService {
       // The final eligibility read alone is not a transactional fence. Serialize with
       // subscription/customer edits before recording the attempt, without holding locks
       // across the external SMTP operation. Changes after this boundary are in-flight.
-      const current = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id
-        WHERE s.id = ${row.subscriptionId} AND c.id = ${row.customerId}
-        AND c.billing_entity_id = ${row.customer.billingEntityId}
-        AND s.renewal_date = ${row.renewalCase.dueDate}
-        AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' FOR UPDATE`;
-      if (!current.length) throw new PreAttemptEligibilityChangedError(row, 'subscription_or_issuer_changed_before_attempt');
+      if (!(await this.lockCurrentDispatchCycle(tx, row))) throw new PreAttemptEligibilityChangedError(row, 'subscription_or_issuer_changed_before_attempt');
       // Serialize a manually authorized resend with any late SMTP acceptance for the
       // ORIGINAL message. recordSuccess() updates that original outbox and writes its
       // acceptance evidence in one transaction; locking its row here makes evidence
@@ -624,6 +618,16 @@ export class MailOutboundService {
     });
   }
 
+  private async lockCurrentDispatchCycle(tx: Prisma.TransactionClient, row: OutboxContext): Promise<boolean> {
+    const current = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id
+      WHERE s.id = ${row.subscriptionId} AND c.id = ${row.customerId}
+      AND c.billing_entity_id = ${row.customer.billingEntityId}
+      AND s.renewal_date = ${row.renewalCase.dueDate}
+      AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' FOR UPDATE`;
+    return current.length > 0;
+  }
+
   /** Records late acceptance without updating a quarantined outbox row. */
   private async recordSuccess(
     outboxId: string,
@@ -634,6 +638,11 @@ export class MailOutboundService {
     row: OutboxContext,
   ): Promise<boolean> {
     const guarded = await this.prisma.$transaction(async (tx) => {
+      // Acceptance is immutable evidence, even when an in-flight message has become
+      // historical. Only the still-current cycle may advance to Awaiting Customer.
+      // Lock in the same order as markAttempt (subscription/customer, then outbox).
+      const currentCycle = acceptance.source === 'smtp' && row.purpose !== null && row.caseRevision !== null
+        ? await this.lockCurrentDispatchCycle(tx, row) : false;
       // Lock the original row even after a stale lease was quarantined.
       // A conditional UPDATE can match zero rows, which must not permit
       // a concurrent manual resend to miss acceptance evidence recorded
@@ -653,7 +662,7 @@ export class MailOutboundService {
         },
         tx,
       );
-      if (result.count === 1 && acceptance.source === 'smtp' && row.purpose === 'CLARIFICATION' && row.caseRevision !== null) {
+      if (result.count === 1 && currentCycle && acceptance.source === 'smtp' && row.purpose === 'CLARIFICATION' && row.caseRevision !== null) {
         const transitioned = await tx.renewalCase.updateMany({
           where: {
             id: row.renewalCaseId, status: 'HUMAN_REVIEW',
@@ -669,7 +678,7 @@ export class MailOutboundService {
           }, tx);
         }
       }
-      if (result.count === 1 && acceptance.source === 'smtp' && row.purpose === 'REMINDER' && row.caseRevision !== null) {
+      if (result.count === 1 && currentCycle && acceptance.source === 'smtp' && row.purpose === 'REMINDER' && row.caseRevision !== null) {
         const transitioned = await tx.renewalCase.updateMany({
           where: { id: row.renewalCaseId, status: { in: ['UPCOMING', 'REMINDER_CYCLE'] }, clarificationPending: false, communicationRevision: row.caseRevision },
           data: { status: 'AWAITING_CUSTOMER' },
