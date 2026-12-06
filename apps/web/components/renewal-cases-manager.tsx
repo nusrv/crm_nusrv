@@ -134,7 +134,7 @@ function addDays(base: Date, days: number): Date {
 
 export function RenewalCasesManager() {
   const { can } = useControlPanel();
-  const canHold = can('ADMIN');
+  const canManage = can('ADMIN');
 
   const [cases, setCases] = useState<RenewalCase[]>([]);
   const [page, setPage] = useState(1);
@@ -149,7 +149,6 @@ export function RenewalCasesManager() {
 
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
-  const [holdStatus, setHoldStatus] = useState('');
   const [serviceTypeId, setServiceTypeId] = useState('');
   const [servicePackageId, setServicePackageId] = useState('');
   const [billingEntityId, setBillingEntityId] = useState('');
@@ -157,8 +156,6 @@ export function RenewalCasesManager() {
   const [dueFrom, setDueFrom] = useState('');
   const [dueTo, setDueTo] = useState('');
 
-  const [holdTarget, setHoldTarget] = useState<string | null>(null);
-  const [holdReason, setHoldReason] = useState('');
   const [detailCaseId, setDetailCaseId] = useState<string | null>(null);
   const [prepareOnOpen, setPrepareOnOpen] = useState(false);
   const [outboxOpen, setOutboxOpen] = useState(false);
@@ -174,7 +171,6 @@ export function RenewalCasesManager() {
   const hasFilters = Boolean(
     customerFilter || search ||
     status ||
-    holdStatus ||
     serviceTypeId ||
     servicePackageId ||
     billingEntityId ||
@@ -190,7 +186,6 @@ export function RenewalCasesManager() {
     if (customerFilter) params.set('customerId', customerFilter);
     if (search) params.set('search', search);
     if (status) params.set('status', status);
-    if (holdStatus) params.set('holdStatus', holdStatus);
     if (serviceTypeId) params.set('serviceTypeId', serviceTypeId);
     if (servicePackageId) params.set('servicePackageId', servicePackageId);
     if (billingEntityId) params.set('billingEntityId', billingEntityId);
@@ -228,7 +223,6 @@ export function RenewalCasesManager() {
   }, [
     page, customerFilter, search,
     status,
-    holdStatus,
     serviceTypeId,
     servicePackageId,
     billingEntityId,
@@ -254,7 +248,7 @@ export function RenewalCasesManager() {
   }, [loadSummary]);
 
   useEffect(() => {
-    if (detailCaseId || holdTarget || outboxOpen || reconcileJobId) return;
+    if (detailCaseId || outboxOpen || reconcileJobId) return;
     let busy = false;
     const timer = setInterval(() => {
       if (busy || document.visibilityState !== 'visible') return;
@@ -262,7 +256,7 @@ export function RenewalCasesManager() {
       void Promise.all([load(true), loadSummary()]).catch(() => { /* Keep last successful snapshot. */ }).finally(() => { busy = false; });
     }, 30_000);
     return () => clearInterval(timer);
-  }, [load, loadSummary, detailCaseId, holdTarget, outboxOpen, reconcileJobId]);
+  }, [load, loadSummary, detailCaseId, outboxOpen, reconcileJobId]);
 
   useEffect(() => {
     let active = true;
@@ -301,7 +295,6 @@ export function RenewalCasesManager() {
     setPage(1); setCustomerFilter('');
     setSearch('');
     setStatus('');
-    setHoldStatus('');
     setServiceTypeId('');
     setServicePackageId('');
     setBillingEntityId('');
@@ -310,43 +303,13 @@ export function RenewalCasesManager() {
     setDueTo('');
   }
 
-  async function createHold() {
-    if (!holdTarget || !holdReason.trim()) return;
-    try {
-      await apiRequest(`/renewal-cases/${holdTarget}/holds`, {
-        method: 'POST',
-        body: JSON.stringify({ reason: holdReason.trim() }),
-      });
-      setHoldTarget(null);
-      setHoldReason('');
-      setNotice('Workflow hold created.');
-      setError('');
-      await load();
-      await loadSummary();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Hold failed.');
-    }
-  }
-
-  async function releaseHold(caseId: string, holdId: string) {
-    try {
-      await apiRequest(`/renewal-cases/${caseId}/holds/${holdId}/release`, { method: 'POST' });
-      setNotice('Workflow hold released.');
-      setError('');
-      await load();
-      await loadSummary();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Release failed.');
-    }
-  }
-
   async function handleDetailChanged() {
     await load();
     await loadSummary();
   }
 
   async function refreshRenewals() {
-    if (!canHold || reconcileLock.current || reconcileJobId) return;
+    if (!canManage || reconcileLock.current || reconcileJobId) return;
     reconcileLock.current = true;
     setReconcileSubmitting(true); setError(''); setNotice('');
     try {
@@ -414,14 +377,14 @@ export function RenewalCasesManager() {
         title="Renewals"
         description="Operational management of subscriptions that have entered the renewal workflow — driven by renewal cases, not a raw subscription list. Prepare and review reminders here; email is sent only on explicit human approval."
       />
-      {canHold && <div className="mb-3">
+      {canManage && <div className="mb-3">
         <button className="button-secondary" type="button" disabled={reconcileSubmitting || reconcileJobId !== null} onClick={() => void refreshRenewals()}>
           {reconcileSubmitting || reconcileJobId ? 'Refreshing renewals…' : 'Refresh Renewals'}
         </button>
         <p className="muted text-xs">Find missing renewal cases. This does not send email.</p>
       </div>}
       {customerFilter && <p className="muted">Showing renewal cases for the selected customer. <button className="button-small" type="button" onClick={() => { setCustomerFilter(''); setPage(1); }}>Show all customers</button></p>}
-      {!holdTarget && !detailCaseId && (
+      {!detailCaseId && (
         <>
           <Notice message={error} />
           <Notice message={notice} tone="success" />
@@ -436,7 +399,6 @@ export function RenewalCasesManager() {
               ['Due within 30 days', summary.dueWithin30Days],
               ['Overdue', summary.overdue],
               ['Awaiting customer', summary.awaitingCustomer],
-              ['On hold', summary.onHold],
             ] as const
           ).map(([label, value]) => (
             <article className="metric-card" key={label}>
@@ -465,16 +427,6 @@ export function RenewalCasesManager() {
           {STATUS_OPTIONS.map((value) => (
             <option key={value} value={value}>{workspaceStatus(value)}</option>
           ))}
-        </select>
-        <select
-          aria-label="Hold state"
-          className="input"
-          onChange={(event) => { setPage(1); setHoldStatus(event.target.value); }}
-          value={holdStatus}
-        >
-          <option value="">Any hold state</option>
-          <option value="ACTIVE">On hold</option>
-          <option value="NONE">No active hold</option>
         </select>
         <select
           aria-label="Urgency"
@@ -567,26 +519,6 @@ export function RenewalCasesManager() {
         )}
       </section>
 
-      {holdTarget ? (
-        <section className="panel mb-6">
-          <h3 className="font-semibold">Create workflow hold</h3>
-          <textarea
-            className="input mt-3 min-h-24"
-            onChange={(event) => setHoldReason(event.target.value)}
-            placeholder="Required operational reason"
-            value={holdReason}
-          />
-          <div className="mt-3 flex gap-2">
-            <button className="button-primary" onClick={() => void createHold()} type="button">
-              Save hold
-            </button>
-            <button className="button-secondary" onClick={() => setHoldTarget(null)} type="button">
-              Cancel
-            </button>
-          </div>
-        </section>
-      ) : null}
-
       <section className="panel overflow-x-auto">
         <table className="data-table">
           <thead>
@@ -605,9 +537,6 @@ export function RenewalCasesManager() {
           </thead>
           <tbody>
             {cases.map((renewalCase) => {
-              const activeHold = renewalCase.holds.find(
-                (hold) => hold.active && (!hold.expiresAt || new Date(hold.expiresAt) > new Date()),
-              );
               const days = asOf ? daysUntilDue(renewalCase.dueDate, asOf) : 0;
               const { subscription } = renewalCase;
               const { customer } = subscription;
@@ -664,29 +593,11 @@ export function RenewalCasesManager() {
                     >
                       View
                     </button>
-                    {canHold && !historicalCycle && ['UPCOMING', 'REMINDER_CYCLE', 'AWAITING_CUSTOMER'].includes(renewalCase.status) && !renewalCase.clarificationPending && (
+                    {canManage && !historicalCycle && ['UPCOMING', 'REMINDER_CYCLE', 'AWAITING_CUSTOMER'].includes(renewalCase.status) && !renewalCase.clarificationPending && (
                       <button className="button-small" type="button" onClick={() => { setPrepareOnOpen(true); setDetailCaseId(renewalCase.id); }}>Prepare Reminder</button>
                     )}
-                    {canHold && renewalCase.unreadReplyCount > 0 && (
+                    {canManage && renewalCase.unreadReplyCount > 0 && (
                       <button className="button-small" type="button" onClick={() => { setPrepareOnOpen(false); setDetailCaseId(renewalCase.id); }}>{renewalCase.unreadReplyCount} unread {renewalCase.unreadReplyCount === 1 ? 'reply' : 'replies'}</button>
-                    )}
-                    {canHold && !activeHold && (
-                      <button
-                        className="link-button"
-                        onClick={() => setHoldTarget(renewalCase.id)}
-                        type="button"
-                      >
-                        Hold
-                      </button>
-                    )}
-                    {canHold && activeHold && (
-                      <button
-                        className="link-button"
-                        onClick={() => void releaseHold(renewalCase.id, activeHold.id)}
-                        type="button"
-                      >
-                        Release
-                      </button>
                     )}
                   </td>
                 </tr>

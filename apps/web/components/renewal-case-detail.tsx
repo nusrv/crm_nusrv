@@ -114,8 +114,6 @@ export function RenewalCaseDetail({
   const [detail, setDetail] = useState<RenewalCaseDetailData | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const [holdReason, setHoldReason] = useState('');
-  const [holdFormOpen, setHoldFormOpen] = useState(false);
 
   async function load() {
     const caseResult = await apiRequest<RenewalCaseDetailData>(`/renewal-cases/${caseId}`);
@@ -151,29 +149,6 @@ export function RenewalCaseDetail({
     }
   }
 
-  async function submitHold(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!holdReason.trim()) return;
-    try {
-      await apiRequest(`/renewal-cases/${caseId}/holds`, {
-        method: 'POST',
-        body: JSON.stringify({ reason: holdReason.trim() }),
-      });
-      setHoldFormOpen(false);
-      setHoldReason('');
-      setMessage('Workflow hold created.');
-      setError('');
-      await load();
-      onChanged();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Hold failed.');
-    }
-  }
-
-  async function release(holdId: string) {
-    await runAction(`holds/${holdId}/release`, 'Workflow hold released.');
-  }
-
   async function createRenewalInvoice() {
     try {
       await apiRequest(`/invoices/from-renewal/${caseId}`, { method: 'POST' });
@@ -202,13 +177,6 @@ export function RenewalCaseDetail({
           prepareOnOpen={prepareOnOpen}
           onChanged={refreshCase}
           detail={detail}
-          holdFormOpen={holdFormOpen}
-          holdReason={holdReason}
-          onHoldReasonChange={setHoldReason}
-          onOpenHoldForm={() => setHoldFormOpen(true)}
-          onCancelHoldForm={() => setHoldFormOpen(false)}
-          onSubmitHold={submitHold}
-          onRelease={release}
           onMarkAction={runAction}
           onCreateRenewalInvoice={createRenewalInvoice}
         />
@@ -222,13 +190,6 @@ function RenewalCaseBody({
   prepareOnOpen,
   onChanged,
   detail,
-  holdFormOpen,
-  holdReason,
-  onHoldReasonChange,
-  onOpenHoldForm,
-  onCancelHoldForm,
-  onSubmitHold,
-  onRelease,
   onMarkAction,
   onCreateRenewalInvoice,
 }: {
@@ -236,21 +197,11 @@ function RenewalCaseBody({
   prepareOnOpen: boolean;
   onChanged: () => Promise<void>;
   detail: RenewalCaseDetailData;
-  holdFormOpen: boolean;
-  holdReason: string;
-  onHoldReasonChange: (value: string) => void;
-  onOpenHoldForm: () => void;
-  onCancelHoldForm: () => void;
-  onSubmitHold: (event: React.FormEvent<HTMLFormElement>) => void;
-  onRelease: (holdId: string) => void;
   onMarkAction: (path: string, successMessage: string) => void;
   onCreateRenewalInvoice: () => void;
 }) {
   const asOf = new Date().toISOString();
   const daysLeft = daysUntilDue(detail.dueDate, asOf);
-  const activeHold = detail.holds.find(
-    (hold) => hold.active && (!hold.expiresAt || new Date(hold.expiresAt) > new Date()),
-  );
   const { customer } = detail.subscription;
   const historicalCycle = detail.dueDate.slice(0, 10) !== detail.subscription.renewalDate.slice(0, 10);
   const isTerminal = TERMINAL_STATUSES.has(detail.status);
@@ -276,14 +227,6 @@ function RenewalCaseBody({
           <p>
             <span className="muted">Status:</span>{' '}
             <span className="status-pill">{workspaceStatus(detail.status)}</span>
-          </p>
-          <p>
-            <span className="muted">Hold:</span>{' '}
-            {activeHold ? (
-              <span className="status-pill danger">On hold — {activeHold.reason}</span>
-            ) : (
-              '—'
-            )}
           </p>
         </div>
       </section>
@@ -433,19 +376,6 @@ function RenewalCaseBody({
             ) : (
               <button className="button-small" type="button" disabled title="Record the verified official renewal invoice first.">Payment Receipt</button>
             )}
-            {activeHold ? (
-              <button
-                className="button-small"
-                onClick={() => onRelease(activeHold.id)}
-                type="button"
-              >
-                Release hold
-              </button>
-            ) : holdFormOpen ? null : (
-              <button className="button-small" onClick={onOpenHoldForm} type="button">
-                Put on hold
-              </button>
-            )}
             {!isTerminal &&
               MARK_ACTIONS.filter((action) =>
                 MARK_ACTION_LEGAL_FROM[action.key].includes(detail.status) &&
@@ -467,26 +397,6 @@ function RenewalCaseBody({
                 </button>
               ))}
           </div>
-          {holdFormOpen && !activeHold && (
-            <form className="form-grid mt-3" onSubmit={onSubmitHold}>
-              <label className="field field-wide">
-                <span>Hold reason</span>
-                <input
-                  onChange={(event) => onHoldReasonChange(event.target.value)}
-                  required
-                  value={holdReason}
-                />
-              </label>
-              <div className="field-wide flex gap-3">
-                <button className="button-primary" type="submit">
-                  Save hold
-                </button>
-                <button className="button-secondary" onClick={onCancelHoldForm} type="button">
-                  Cancel
-                </button>
-              </div>
-            </form>
-          )}
         </section>
       )}
     </div>

@@ -3,6 +3,7 @@
 import { workspaceStatus } from '../lib/workspace-status';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   readIssuerPresentation,
   defaultInvoiceVisibility,
@@ -40,6 +41,8 @@ const localDateTimeInput = () => {
 export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
   const { can } = useControlPanel();
   const admin = can('ADMIN');
+  const router = useRouter();
+  const [deleting, setDeleting] = useState(false);
   const [invoice, setInvoice] = useState<InvoiceView | null>(null);
   const [lines, setLines] = useState<EditableLine[]>([]);
   const [preflight, setPreflight] = useState<InvoicePreflightResult | null>(null);
@@ -103,6 +106,19 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
       await load().catch(() => undefined);
     }
   };
+
+  async function deleteInvoice() {
+    if (deleting) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await apiRequest(`/invoices/${invoiceId}`, { method: 'DELETE' });
+      router.replace('/dashboard/invoices');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete invoice.');
+      setDeleting(false);
+    }
+  }
 
   async function validate() {
     setError('');
@@ -280,28 +296,9 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
         {invoice.officializationProvenance && (
           <p>Officialization: {invoice.officializationProvenance}</p>
         )}
-        {admin && invoice.status === 'DRAFT' && (
-          <button
-            className="button-secondary"
-            onClick={() => {
-              const reason = window.prompt('Mandatory cancellation reason');
-              if (
-                reason?.trim() &&
-                window.confirm('Permanently cancel this draft? It will be retained for audit.')
-              )
-                void run(
-                  () =>
-                    apiRequest(`/invoices/${invoiceId}/cancel-draft`, {
-                      method: 'POST',
-                      body: JSON.stringify({ reason }),
-                    }),
-                  'Draft cancelled.',
-                );
-            }}
-          >
-            Cancel draft
-          </button>
-        )}
+        {admin && <button className="button-secondary danger" type="button" disabled={deleting} onClick={() => void deleteInvoice()}>
+          {deleting ? 'Deleting…' : 'Delete invoice'}
+        </button>}
         {admin && invoice.reconciliationRequired && (
           <button
             className="button-secondary"

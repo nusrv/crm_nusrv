@@ -25,6 +25,13 @@ describe('invoice RBAC', () => {
     }
   });
 
+  it('restricts permanent invoice deletion to ADMIN', () => {
+    const roles = Reflect.getMetadata(REQUIRED_ROLES_KEY, InvoicesController.prototype.remove) as string[];
+    expect(roles).toEqual(['ADMIN']);
+    expect(allowed(roles, 'ADMIN')).toBe(true);
+    expect(allowed(roles, 'ACCOUNTANT')).toBe(false);
+  });
+
   it('has no worker, scheduler, or AI endpoint that can officialize an invoice', () => {
     const methods = Object.getOwnPropertyNames(InvoicesController.prototype);
     expect(methods).toContain('recordFawtaraResult');

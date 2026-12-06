@@ -20,6 +20,7 @@ export function InvoicesManager() {
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
+  const [deleting, setDeleting] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const params = new URLSearchParams({ pageSize: '100' });
@@ -36,6 +37,20 @@ export function InvoicesManager() {
     }, 250);
     return () => clearTimeout(handle);
   }, [load]);
+
+  async function deleteInvoice(id: string) {
+    if (deleting) return;
+    setDeleting(id);
+    setError('');
+    try {
+      await apiRequest(`/invoices/${id}`, { method: 'DELETE' });
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete invoice.');
+    } finally {
+      setDeleting(null);
+    }
+  }
 
   return (
     <div>
@@ -125,6 +140,9 @@ export function InvoicesManager() {
                   <Link className="button-small" href={`/dashboard/invoices/${invoice.id}`}>
                     Open
                   </Link>
+                  {can('ADMIN') && <button className="button-small danger" type="button" disabled={deleting !== null} onClick={() => void deleteInvoice(invoice.id)}>
+                    {deleting === invoice.id ? 'Deleting…' : 'Delete'}
+                  </button>}
                 </td>
               </tr>
             ))}

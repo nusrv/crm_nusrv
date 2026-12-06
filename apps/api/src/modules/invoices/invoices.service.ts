@@ -567,6 +567,32 @@ export class InvoicesService {
     }
   }
 
+  // Local administrative deletion only; no external cancellation or renewal date changes.
+  async remove(id: string, context: MutationContext) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${id} FOR UPDATE`;
+      const invoice = await tx.invoice.findUnique({
+        where: { id },
+        select: { id: true, internalReference: true, status: true, fawtaraInvoiceNumber: true, sourceRenewalCaseId: true },
+      });
+      if (!invoice) throw new NotFoundException('Invoice not found.');
+      const revisions = await tx.paymentReceiptRevision.deleteMany({ where: { receipt: { payment: { invoiceId: id } } } });
+      const receipts = await tx.paymentReceipt.deleteMany({ where: { payment: { invoiceId: id } } });
+      const payments = await tx.payment.deleteMany({ where: { invoiceId: id } });
+      const corrections = await tx.invoiceQrCorrection.deleteMany({ where: { invoiceId: id } });
+      const submissions = await tx.fawtaraSubmission.deleteMany({ where: { invoiceId: id } });
+      await tx.invoice.delete({ where: { id } }); // Invoice lines cascade.
+      await this.audit.record({
+        actorType: ActorType.USER, actorId: context.actorId, ipAddress: context.ipAddress,
+        eventKey: 'invoice.deleted', subjectType: 'Invoice', subjectId: id,
+        oldState: invoice, newState: { deleted: true },
+        metadata: { revisions: revisions.count, receipts: receipts.count, payments: payments.count,
+          corrections: corrections.count, submissions: submissions.count },
+      }, tx);
+      return { id, deleted: true };
+    });
+  }
+
   async cancelDraft(id: string, reason: string, context: MutationContext) {
     if (!reason?.trim()) throw new BadRequestException('Cancellation reason is required.');
     const oldState = await this.requireInvoice(id);
