@@ -43,6 +43,7 @@ const environmentSchema = z
     JWT_ACCESS_TTL: duration.default('15m'),
     JWT_REFRESH_TTL: duration.default('24h'),
     ENCRYPTION_KEY_BASE64: base64Key,
+    AUTH_TRUST_LOOPBACK_PROXY: z.enum(['true', 'false']).default('false'),
     CAPTCHA_PROVIDER: z.enum(['none', 'mock', 'turnstile', 'recaptcha']).default('mock'),
     CAPTCHA_TEST_TOKEN: z.string().min(8).optional(),
     CAPTCHA_SITE_KEY: z.string().optional(),

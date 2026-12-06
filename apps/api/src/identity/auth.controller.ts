@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, Ip, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Ip, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { CookieOptions, Response } from 'express';
 import { ACCESS_COOKIE, REFRESH_COOKIE } from './auth.constants';
@@ -6,6 +6,7 @@ import type { AuthenticatedRequest } from './auth-user';
 import { AuthService } from './auth.service';
 import { LoginDto } from './login.dto';
 import { Public } from './public.decorator';
+import { LoginRateLimitGuard } from './auth-rate-limit.guard';
 
 @Controller('auth')
 export class AuthController {
@@ -15,6 +16,15 @@ export class AuthController {
   ) {}
 
   @Public()
+  @Get('login-config')
+  @Header('Cache-Control', 'no-store')
+  loginConfig() {
+    const provider = this.config.getOrThrow<string>('CAPTCHA_PROVIDER');
+    return { provider, siteKey: ['turnstile', 'recaptcha'].includes(provider) ? this.config.getOrThrow<string>('CAPTCHA_SITE_KEY') : null };
+  }
+
+  @Public()
+  @UseGuards(LoginRateLimitGuard)
   @Post('login')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')

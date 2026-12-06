@@ -1,8 +1,11 @@
+import { isIP } from 'node:net';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 interface CaptchaProviderResponse {
   success?: boolean;
+  hostname?: string;
+  action?: string;
 }
 
 @Injectable()
@@ -28,7 +31,7 @@ export class CaptchaService {
       secret: this.config.getOrThrow<string>('CAPTCHA_SECRET'),
       response: token,
     });
-    if (remoteAddress) body.set('remoteip', remoteAddress);
+    if (remoteAddress && isIP(remoteAddress) && !remoteAddress.startsWith('127.') && remoteAddress !== '::1' && !remoteAddress.startsWith('::ffff:127.')) body.set('remoteip', remoteAddress);
 
     try {
       const response = await fetch(endpoint, {
@@ -38,7 +41,8 @@ export class CaptchaService {
       });
       if (!response.ok) return false;
       const result = (await response.json()) as CaptchaProviderResponse;
-      return result.success === true;
+      const expectedHost = new URL(this.config.getOrThrow<string>('WEB_URL')).hostname;
+      return result.success === true && result.hostname === expectedHost && (provider !== 'turnstile' || result.action === 'login');
     } catch {
       return false;
     }
