@@ -90,6 +90,7 @@ liveDescribe('Phase 3 Slice C MariaDB inbound-mail integration', () => {
   let connection: Connection;
   let prisma: PrismaClient;
   let billingEntityId: string;
+  let otherBillingEntityId: string;
   let serviceTypeId: string;
   let mailConfigurationId: string;
   let otherMailConfigurationId: string;
@@ -111,6 +112,8 @@ liveDescribe('Phase 3 Slice C MariaDB inbound-mail integration', () => {
       },
     });
     billingEntityId = billingEntity.id;
+    const otherEntity = await prisma.billingEntity.create({ data: { code: `S3C-OTHER-${randomUUID()}`, customerCodePrefix: 'OCX', name: 'Other issuer', legalName: 'Other issuer', paymentScope: PaymentScope.LOCAL } });
+    otherBillingEntityId = otherEntity.id;
 
     const serviceType = await prisma.serviceType.create({
       data: { code: `S3C-ST-${randomUUID()}`, name: 'Slice C Hosting' },
@@ -130,7 +133,8 @@ liveDescribe('Phase 3 Slice C MariaDB inbound-mail integration', () => {
   beforeEach(async () => {
     const primary = await prisma.mailConfiguration.create({
       data: {
-        scopeKey: `BILLING_ENTITY:${randomUUID()}`,
+        scopeKey: `BILLING_ENTITY:${billingEntityId}`,
+        billingEntityId,
         label: 'Primary mailbox',
         smtpHost: 'smtp.example.test',
         smtpPort: 587,
@@ -149,7 +153,8 @@ liveDescribe('Phase 3 Slice C MariaDB inbound-mail integration', () => {
     mailConfigurationId = primary.id;
     const other = await prisma.mailConfiguration.create({
       data: {
-        scopeKey: `BILLING_ENTITY:${randomUUID()}`,
+        scopeKey: `BILLING_ENTITY:${otherBillingEntityId}`,
+        billingEntityId: otherBillingEntityId,
         label: 'Other mailbox',
         smtpHost: 'smtp2.example.test',
         smtpPort: 587,
@@ -480,7 +485,7 @@ liveDescribe('Phase 3 Slice C MariaDB inbound-mail integration', () => {
     expect(reloadedThread.status).toBe(ThreadStatus.HUMAN_REVIEW);
   });
 
-  it('N — a valid reply reopens a RESOLVED thread to OPEN without touching the RenewalCase', async () => {
+  it('N — a valid reply reopens a RESOLVED thread and moves the renewal to human review', async () => {
     const customer = await createCustomer();
     const renewalCase = await createRenewalCase(customer.id);
     const thread = await prisma.communicationThread.create({
@@ -527,7 +532,7 @@ liveDescribe('Phase 3 Slice C MariaDB inbound-mail integration', () => {
     expect(reloadedThread.status).toBe(ThreadStatus.OPEN);
     expect(reloadedThread.lastMessageAt.getTime()).toBeGreaterThan(new Date('2026-01-01T00:00:00Z').getTime());
     const reloadedCase = await prisma.renewalCase.findUniqueOrThrow({ where: { id: renewalCase.id } });
-    expect(reloadedCase.status).toBe(RenewalCaseStatus.REMINDER_CYCLE);
+    expect(reloadedCase.status).toBe(RenewalCaseStatus.HUMAN_REVIEW);
   });
 
   it('O — a reply on a terminal RenewalCase retains correlation but flags HUMAN_REVIEW, never touching the case', async () => {

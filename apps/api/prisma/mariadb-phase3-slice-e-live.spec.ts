@@ -27,6 +27,7 @@ import { CustomerEmailResolutionService } from '../src/modules/customers/custome
 import { MailConfigurationResolverService } from '../src/modules/mail/mail-configuration-resolver.service';
 import { MailHealthService } from '../src/modules/mail/mail-health.service';
 import type { MailTransport } from '../src/modules/mail/mail-transport';
+import { SmtpNotStartedError } from '../src/modules/mail/smtp-attempt-policy';
 import { MockMailTransport } from '../src/modules/mail/mock-mail-transport';
 import { readAllMigrationsSql } from './read-all-migrations';
 
@@ -82,6 +83,7 @@ liveDescribe('Phase 3 Slice E MariaDB Communication Center integration', () => {
   let billingEntityId: string;
   let serviceTypeId: string;
   let reviewerId: string;
+  let adminRoleId: string;
 
   beforeAll(async () => {
     const url = databaseUrl as string;
@@ -104,8 +106,10 @@ liveDescribe('Phase 3 Slice E MariaDB Communication Center integration', () => {
     const serviceType = await prisma.serviceType.create({ data: { code: `S3E-ST-${randomUUID()}`, name: 'Slice E Hosting' } });
     serviceTypeId = serviceType.id;
 
+    const adminRole = await prisma.role.upsert({ where: { code: 'ADMIN' }, update: {}, create: { code: 'ADMIN', name: 'Administrator' } });
+    adminRoleId = adminRole.id;
     const reviewer = await prisma.user.create({
-      data: { email: `reviewer-${randomUUID()}@example.test`, displayName: 'Slice E Reviewer', passwordHash: 'not-a-real-hash' },
+      data: { email: `reviewer-${randomUUID()}@example.test`, displayName: 'Slice E Reviewer', passwordHash: 'not-a-real-hash', roles: { create: { roleId: adminRoleId } } },
     });
     reviewerId = reviewer.id;
   }, 120_000);
@@ -123,7 +127,8 @@ liveDescribe('Phase 3 Slice E MariaDB Communication Center integration', () => {
   beforeEach(async () => {
     const mailConfiguration = await prisma.mailConfiguration.create({
       data: {
-        scopeKey: `BILLING_ENTITY:${randomUUID()}`,
+        scopeKey: `BILLING_ENTITY:${billingEntityId}`,
+        billingEntityId,
         label: 'Slice E mailbox',
         smtpHost: 'smtp.example.test',
         smtpPort: 587,
@@ -374,7 +379,7 @@ liveDescribe('Phase 3 Slice E MariaDB Communication Center integration', () => {
     const customer = await createCustomer();
     const thread = await createThread(customer.id);
     const otherActor = await prisma.user.create({
-      data: { email: `other-${randomUUID()}@example.test`, displayName: 'Other Operator', passwordHash: 'not-a-real-hash' },
+      data: { email: `other-${randomUUID()}@example.test`, displayName: 'Other Operator', passwordHash: 'not-a-real-hash', roles: { create: { roleId: adminRoleId } } },
     });
     const sharedKey = `idem-shared-${randomUUID()}`;
 
@@ -537,7 +542,7 @@ liveDescribe('Phase 3 Slice E MariaDB Communication Center integration', () => {
     const result = await buildReplyService().queueReply({ threadId: thread.id, actorId: reviewerId, idempotencyKey: `idem-${randomUUID()}`, bodyText: 'x' });
 
     const failingTransport: MailTransport = {
-      send: () => Promise.reject(Object.assign(new Error('auth failed'), { code: 'EAUTH' })),
+      send: () => Promise.reject(new SmtpNotStartedError('Fixture pre-SMTP failure')),
     };
     const before = new Date();
     const failedOutcome = await buildOutboundService(failingTransport as never).processOne(result.outboxId);
@@ -546,7 +551,7 @@ liveDescribe('Phase 3 Slice E MariaDB Communication Center integration', () => {
     const afterFailure = await prisma.operatorReplyOutbox.findUniqueOrThrow({ where: { id: result.outboxId } });
     expect(afterFailure.status).toBe(CommunicationOutboxStatus.QUEUED);
     expect(afterFailure.attempts).toBe(1);
-    expect(afterFailure.lastError).toContain('auth failed');
+    expect(afterFailure.lastError).toBe('SMTP did not accept this attempt.');
     expect(afterFailure.nextAttemptAt).not.toBeNull();
     // ~1 minute (the first backoff tier) with a generous tolerance for real clock/DB round-trip.
     const deltaMs = afterFailure.nextAttemptAt!.getTime() - before.getTime();

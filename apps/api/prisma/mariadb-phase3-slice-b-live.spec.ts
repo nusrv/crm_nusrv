@@ -23,6 +23,7 @@ import { MailHealthService } from '../src/modules/mail/mail-health.service';
 import { MailOutboundService } from '../src/modules/mail/mail-outbound.service';
 import { MailThreadResolutionService } from '../src/modules/mail/mail-thread-resolution.service';
 import type { MailTransport, PreparedOutboundMessage } from '../src/modules/mail/mail-transport';
+import { SmtpNotStartedError, type MailAcceptance } from '../src/modules/mail/smtp-attempt-policy';
 import { MockMailTransport } from '../src/modules/mail/mock-mail-transport';
 import { RenewalEngineService } from '../src/modules/renewal-cases/renewal-engine.service';
 import { RenewalTemplateRenderer } from '../src/modules/renewal-cases/renewal-template.renderer';
@@ -76,12 +77,12 @@ class FlakyThenMockTransport implements MailTransport {
     this.failuresRemaining = failuresRemaining;
   }
 
-  async send(message: PreparedOutboundMessage, config: MailConfiguration): Promise<void> {
+  async send(message: PreparedOutboundMessage, config: MailConfiguration): Promise<MailAcceptance> {
     if (this.failuresRemaining > 0) {
       this.failuresRemaining -= 1;
-      throw new Error('Simulated transient SMTP failure');
+      throw new SmtpNotStartedError('Simulated failure before SMTP start');
     }
-    await this.inner.send(message, config);
+    return this.inner.send(message, config);
   }
 }
 
@@ -100,6 +101,7 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
   let prisma: PrismaClient;
   let billingEntityId: string;
   let serviceTypeId: string;
+  let adminId: string;
 
   beforeAll(async () => {
     const url = databaseUrl as string;
@@ -119,12 +121,15 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
     });
     billingEntityId = billingEntity.id;
 
-    // GLOBAL configuration only needs to exist for MailConfigurationResolverService to find it —
-    // no test needs its id directly.
+    const role = await prisma.role.upsert({ where: { code: 'ADMIN' }, update: {}, create: { code: 'ADMIN', name: 'Administrator' } });
+    const admin = await prisma.user.create({ data: { email: 'slice-b-admin@example.test', displayName: 'Slice B Admin', passwordHash: 'fixture-only', roles: { create: { roleId: role.id } } } });
+    adminId = admin.id;
+    // An issuer-specific mailbox is required for operational sending.
     await prisma.mailConfiguration.create({
       data: {
-        scopeKey: 'GLOBAL',
-        label: 'Global mailbox',
+        scopeKey: `BILLING_ENTITY:${billingEntityId}`,
+        billingEntityId,
+        label: 'Issuer mailbox',
         smtpHost: 'smtp.example.test',
         smtpPort: 587,
         smtpUsername: 'no-reply@example.test',
@@ -198,8 +203,9 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
   }) {
     const auditEvent = await prisma.auditEvent.create({
       data: {
-        actorType: 'SYSTEM',
-        eventKey: 'test.outbox.created',
+        actorType: 'USER',
+        actorId: adminId,
+        eventKey: 'renewal.reminder.human_send',
         subjectType: 'RenewalCase',
         subjectId: params.renewalCaseId,
       },
@@ -211,6 +217,7 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
         renewalCaseId: params.renewalCaseId,
         auditEventId: auditEvent.id,
         audience: ReminderAudience.CUSTOMER,
+        manualApprovedBy: adminId,
         recipient: params.recipient,
         subject: 'Renewal reminder',
         body: 'Please renew.',
@@ -319,6 +326,8 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
     expect(afterFirst.attempts).toBe(1);
     expect(afterFirst.emailMessageId).not.toBeNull();
     const messageIdAfterFirst = afterFirst.messageIdHeader;
+    expect(afterFirst.smtpRetrySafe).toBe(true);
+    await prisma.communicationOutbox.update({ where: { id: outbox.id }, data: { nextAttemptAt: new Date(Date.now() - 1000) } });
 
     const secondOutcome = await service.processOne(outbox.id);
     expect(secondOutcome).toBe('sent');
@@ -333,7 +342,7 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
     expect(emailMessages[0]!.externalMessageId).toBe(messageIdAfterFirst);
   });
 
-  it('enforces missed-milestone idempotency at the database level across two real engine runs', async () => {
+  it('preserves one renewal case and creates no automatic customer reminders across two engine runs', async () => {
     const { customer, subscription, renewalCase } = await createFixtureCase();
     void renewalCase;
     const template = await prisma.renewalTemplate.create({
@@ -350,9 +359,8 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
 
     const businessTime = new BusinessTimeService({ getOrThrow: () => 'Asia/Amman' } as never);
     // The subscription's renewalDate is fixed at fixture-creation time; pick an "asOf" that reads
-    // as D-12 relative to it (a missed D-21 and D-14 scenario resuming at D-12) so the engine must
-    // select D-14, and run it twice to prove the real idempotency_key unique index — not just the
-    // in-memory fake used by renewal-engine-recovery.spec.ts — prevents a second row.
+    // as D-12 relative to it. Repeated evaluations must preserve the case without
+    // creating any automatic customer communication.
     const asOf = businessTime.addBusinessDays(new Date(), -1);
     asOf.setUTCFullYear(subscription.renewalDate.getUTCFullYear());
     asOf.setUTCMonth(subscription.renewalDate.getUTCMonth());
@@ -373,8 +381,8 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
     const outboxRows = await prisma.communicationOutbox.findMany({
       where: { subscriptionId: subscription.id, audience: ReminderAudience.CUSTOMER },
     });
-    expect(outboxRows).toHaveLength(1);
-    expect(outboxRows[0]!.daysBeforeDue).toBe(14);
+    expect(outboxRows).toHaveLength(0);
+    expect(await prisma.renewalCase.count({ where: { subscriptionId: subscription.id, dueDate: subscription.renewalDate } })).toBe(1);
     void customer;
   });
 
@@ -422,7 +430,7 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
       expect(outcome).toBe('not_claimed');
     });
 
-    it('F — reclaims a row stuck PROCESSING past the stale-lease window (crash recovery): the old token becomes invalid and a genuinely new one is issued and used throughout', async () => {
+    it('F — quarantines stale PROCESSING rows without replaying an uncertain SMTP attempt', async () => {
       const { customer, subscription, renewalCase } = await createFixtureCase();
       const outbox = await createQueuedOutbox({
         customerId: customer.id,
@@ -435,19 +443,14 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
         where: { id: outbox.id },
         data: { status: CommunicationOutboxStatus.PROCESSING, lastAttemptAt: staleLastAttempt },
       });
-      const service = buildOutboundService(new MockMailTransport());
-
-      const outcome = await service.processOne(outbox.id);
-
-      expect(outcome).toBe('sent');
+      const transport = new MockMailTransport();
+      const service = buildOutboundService(transport);
+      expect(await service.processOne(outbox.id)).toBe('failed');
       const final = await prisma.communicationOutbox.findUniqueOrThrow({ where: { id: outbox.id } });
-      expect(final.status).toBe(CommunicationOutboxStatus.DELIVERED);
-      // A genuinely new lease token was issued at reclaim time and used consistently through every
-      // subsequent guarded write — the stale one from the "crashed" worker is nowhere in this row
-      // anymore.
-      expect(final.lastAttemptAt).not.toBeNull();
-      expect(final.lastAttemptAt!.getTime()).not.toBe(staleLastAttempt.getTime());
-      expect(final.lastAttemptAt!.getTime()).toBeGreaterThan(staleLastAttempt.getTime());
+      expect(final.status).toBe(CommunicationOutboxStatus.FAILED);
+      expect(final.smtpUncertain).toBe(true);
+      expect(final.smtpRetrySafe).toBe(false);
+      expect(transport.sent).toHaveLength(0);
     });
 
     it('the ownership-guard conditional write itself rejects a stale lastAttemptAt and accepts the current one, verified directly against MariaDB', async () => {
@@ -476,6 +479,7 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
       // for it explicitly" the precision concern calls for, rather than assuming millisecond
       // precision and hoping two rapid sequential claims happen to land in different instants.
       await new Promise((resolve) => setTimeout(resolve, 1200));
+      await prisma.communicationOutbox.update({ where: { id: outbox.id }, data: { nextAttemptAt: new Date(Date.now() - 1000) } });
 
       // A second worker now genuinely reclaims the row (a real claim through the same production
       // code path — status QUEUED requires no staleness at all), receiving a NEW token.
@@ -530,66 +534,32 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
     });
   });
 
-  describe('MailConfiguration/thread pinning under real BillingEntity override creation', () => {
-    it('stays pinned to the original (GLOBAL) configuration after a new enabled BillingEntity override appears mid-retry', async () => {
-      const { customer, subscription, renewalCase } = await createFixtureCase();
-      const outbox = await createQueuedOutbox({
-        customerId: customer.id,
-        subscriptionId: subscription.id,
-        renewalCaseId: renewalCase.id,
-        recipient: customer.primaryEmail,
-      });
-      const flaky = new FlakyThenMockTransport(1);
-      const service = buildOutboundService(flaky);
-
-      const firstOutcome = await service.processOne(outbox.id);
-      expect(firstOutcome).toBe('failed');
-      const afterFirst = await prisma.communicationOutbox.findUniqueOrThrow({ where: { id: outbox.id } });
-      const thread = await prisma.communicationThread.findUniqueOrThrow({
-        where: { renewalCaseId: renewalCase.id },
-      });
-      expect(thread.mailConfigurationId).not.toBeNull();
-      const originalConfigId = thread.mailConfigurationId;
-
-      // A BillingEntity-specific override now appears and is enabled — a real DB row, not a mock.
-      await prisma.mailConfiguration.create({
-        data: {
-          billingEntityId,
-          scopeKey: `BILLING_ENTITY:${billingEntityId}`,
-          label: 'New override mailbox',
-          smtpHost: 'smtp-override.example.test',
-          smtpPort: 587,
-          smtpUsername: 'override@example.test',
-          imapHost: 'imap-override.example.test',
-          imapPort: 993,
-          imapUsername: 'override@example.test',
-          fromAddress: 'override@example.test',
-          fromName: 'Override',
-          environment: IntegrationEnvironment.SANDBOX,
-          enabled: true,
-          outboundSendEnabled: true,
-          outboundSendCutoverAt: new Date('2020-01-01T00:00:00.000Z'),
-        },
-      });
-
-      const secondOutcome = await service.processOne(outbox.id);
-
-      expect(secondOutcome).toBe('sent');
-      expect(flaky.inner.sent).toHaveLength(1);
-      expect(flaky.inner.sent[0]!.fromAddress).toBe('no-reply@example.test'); // the original GLOBAL config, not the override
-      const finalEmailMessage = await prisma.emailMessage.findUniqueOrThrow({
-        where: { id: afterFirst.emailMessageId! },
-      });
-      expect(finalEmailMessage.mailConfigurationId).toBe(originalConfigId);
-      const finalThread = await prisma.communicationThread.findUniqueOrThrow({
-        where: { renewalCaseId: renewalCase.id },
-      });
-      expect(finalThread.mailConfigurationId).toBe(originalConfigId);
-    });
+  it('preserves historical GLOBAL thread identity but defers dispatch even with an enabled issuer mailbox', async () => {
+    const { customer, subscription, renewalCase } = await createFixtureCase();
+    const legacy = await prisma.mailConfiguration.create({ data: {
+      scopeKey: 'GLOBAL', label: 'Historical GLOBAL mailbox', smtpHost: 'smtp.example.test',
+      smtpPort: 587, smtpUsername: 'legacy@example.test', imapHost: 'imap.example.test',
+      imapPort: 993, imapUsername: 'legacy@example.test', fromAddress: 'legacy@example.test',
+      fromName: 'Legacy', environment: IntegrationEnvironment.SANDBOX, enabled: true,
+      outboundSendEnabled: true, outboundSendCutoverAt: new Date('2020-01-01T00:00:00.000Z'),
+    } });
+    const thread = await prisma.communicationThread.create({ data: {
+      customerId: customer.id, renewalCaseId: renewalCase.id, mailConfigurationId: legacy.id,
+      subject: 'Historical thread', status: 'OPEN', lastMessageAt: new Date(),
+    } });
+    const outbox = await createQueuedOutbox({ customerId: customer.id, subscriptionId: subscription.id,
+      renewalCaseId: renewalCase.id, recipient: customer.primaryEmail });
+    const transport = new MockMailTransport();
+    expect(await buildOutboundService(transport).processOne(outbox.id)).toBe('deferred');
+    expect(transport.sent).toHaveLength(0);
+    const row = await prisma.communicationOutbox.findUniqueOrThrow({ where: { id: outbox.id } });
+    expect(row.attempts).toBe(0);
+    expect(row.status).toBe(CommunicationOutboxStatus.QUEUED);
+    expect((await prisma.communicationThread.findUniqueOrThrow({ where: { id: thread.id } })).mailConfigurationId).toBe(legacy.id);
   });
 
-  describe('no-recipient defer then later send', () => {
-    it('defers with no recipient, then sends exactly once after staff add a valid primary email', async () => {
+  describe('invalid recipient cancellation and explicit new approval', () => {
+    it('cancels an invalid recipient and requires a new approved message for the registered address', async () => {
       const { customer, subscription, renewalCase } = await createFixtureCase();
       // Remove the only signal CustomerEmailResolutionService has — the legacy scalar.
       await prisma.customer.update({ where: { id: customer.id }, data: { primaryEmail: '' } });
@@ -603,20 +573,21 @@ liveDescribe('Phase 3 Slice B MariaDB outbound-mail integration', () => {
       const service = buildOutboundService(transport);
 
       const firstOutcome = await service.processOne(outbox.id);
-      expect(firstOutcome).toBe('deferred');
+      expect(firstOutcome).toBe('cancelled');
       expect(transport.sent).toHaveLength(0);
       const afterDefer = await prisma.communicationOutbox.findUniqueOrThrow({ where: { id: outbox.id } });
-      expect(afterDefer.status).toBe(CommunicationOutboxStatus.QUEUED);
+      expect(afterDefer.status).toBe(CommunicationOutboxStatus.CANCELLED);
       expect(afterDefer.attempts).toBe(0);
 
       await prisma.customer.update({ where: { id: customer.id }, data: { primaryEmail: 'fixed@example.test' } });
 
-      const secondOutcome = await service.processOne(outbox.id);
-
-      expect(secondOutcome).toBe('sent');
+      expect(await service.processOne(outbox.id)).toBe('not_claimed');
+      const approved = await createQueuedOutbox({ customerId: customer.id, subscriptionId: subscription.id,
+        renewalCaseId: renewalCase.id, recipient: 'fixed@example.test' });
+      expect(await service.processOne(approved.id)).toBe('sent');
       expect(transport.sent).toHaveLength(1);
       expect(transport.sent[0]!.toAddress).toBe('fixed@example.test');
-      const finalRow = await prisma.communicationOutbox.findUniqueOrThrow({ where: { id: outbox.id } });
+      const finalRow = await prisma.communicationOutbox.findUniqueOrThrow({ where: { id: approved.id } });
       expect(finalRow.status).toBe(CommunicationOutboxStatus.DELIVERED);
       expect(finalRow.recipient).toBe('fixed@example.test');
     });
