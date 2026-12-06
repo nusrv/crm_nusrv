@@ -33,8 +33,9 @@ export class StaffService {
     await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${principal.id} FOR UPDATE`;
     const actor = await tx.user.findUnique({ where: { id: principal.id }, include: { roles: { include: { role: true } } } });
+    await tx.$queryRaw`SELECT id FROM auth_sessions WHERE id = ${context.sessionId} FOR UPDATE`;
     const session = await tx.authSession.findUnique({ where: { id: context.sessionId } });
-    if (!actor?.active || actor.passwordChangeRequired || !actor.roles.some(r => r.role.code === 'ADMIN') ||
+    if (!actor?.active || (actor.lockedUntil && actor.lockedUntil > new Date()) || actor.passwordChangeRequired || !actor.roles.some(r => r.role.code === 'ADMIN') ||
       !session || !isCurrentSession(session, actor.id, Date.now()) || context.accessExpiresAt <= Date.now()) {
       throw new ForbiddenException('Sign in again.');
     }

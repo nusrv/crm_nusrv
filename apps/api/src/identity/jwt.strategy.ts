@@ -51,13 +51,14 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
             email: true,
             displayName: true,
             active: true,
+            passwordChangeRequired: true,
             roles: { select: { role: { select: { code: true } } } },
           },
         },
       },
     });
     const now = Date.now();
-    if (!session?.user.active || !isCurrentSession(session, payload.sub, now) || !isBoundAccessToken(payload, now)) {
+    if (!session?.user.active || session.user.passwordChangeRequired || !isCurrentSession(session, payload.sub, now) || !isBoundAccessToken(payload, now)) {
       throw new UnauthorizedException('Invalid session.');
     }
     const user: AuthenticatedUser = {

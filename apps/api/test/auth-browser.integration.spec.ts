@@ -16,6 +16,7 @@ import type { Express, Request, Response } from 'express';
 import ts from 'typescript';
 import { AuthController } from '../src/identity/auth.controller';
 import { AuthService } from '../src/identity/auth.service';
+import { LoginRateLimitGuard } from '../src/identity/auth-rate-limit.guard';
 import { JwtAuthGuard } from '../src/identity/jwt-auth.guard';
 import { JwtStrategy } from '../src/identity/jwt.strategy';
 import { OriginGuard } from '../src/identity/origin.guard';
@@ -210,12 +211,14 @@ browserTest('restores persistent cookies in Chrome and rejects a refresh respons
   const user = {
     id: 'fixture-admin', email: 'fixture@example.test', displayName: 'Fixture',
     active: true, roles: [{ role: { code: 'ADMIN' } }],
-    passwordHash: await hash('test-only-password'), lockedUntil: null, mfaEnabled: false,
+    passwordHash: await hash('test-only-password'), lockedUntil: null, mfaEnabled: false, passwordChangeRequired: false,
   };
   type Session = { id: string; userId: string; refreshTokenHash: string; expiresAt: Date;
     createdAt: Date; revokedAt: Date | null; user: typeof user };
   let session: Session | undefined;
   const prisma = {
+    $queryRaw: () => Promise.resolve([{ id: user.id }]),
+    $transaction: (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(prisma),
     user: { findUnique: () => Promise.resolve(user), update: () => Promise.resolve(user) },
     authSession: {
       create: ({ data }: { data: Omit<Session, 'createdAt' | 'revokedAt' | 'user'> }) => {
@@ -251,7 +254,8 @@ browserTest('restores persistent cookies in Chrome and rejects a refresh respons
   const module = await Test.createTestingModule({
     controllers: [AuthController, SensitiveFixtureController],
     providers: [{ provide: AuthService, useValue: auth }, { provide: ConfigService, useValue: config }],
-  }).compile();
+  }).overrideGuard(LoginRateLimitGuard).useValue({ canActivate: () => true }).compile();
+  // This browser fixture isolates session semantics; Redis rate limiting is tested separately.
   const app = module.createNestApplication({ logger: false });
   app.setGlobalPrefix('api/v1');
   app.use(cookieParser());
@@ -383,7 +387,168 @@ browserTest('restores persistent cookies in Chrome and rejects a refresh respons
     if (useRealUi) {
       await tab.send('Page.navigate', { url: `${webOrigin}/login` });
       await waitFor(tab, `Boolean(document.querySelector('form') &&
-        Object.keys(document.querySelector('form')).some(key => key.startsWith('__reactProps$')))`, 'the CRM sign-in form');
+        Object.keys(document.querySelector('form')).some(key => key.startsWith('__reactProps`, 'the CRM sign-in form');
+      await tab.evaluate(`(() => {
+        document.querySelector('[name=email]').value = 'fixture@example.test';
+        document.querySelector('[name=password]').value = 'test-only-password';
+        document.querySelector('form').requestSubmit();
+      })()`);
+      await waitFor(tab, `location.pathname === '/dashboard' &&
+        [...document.querySelectorAll('p')].some(element => element.textContent === 'Fixture')`, 'the signed-in CRM dashboard');
+    } else {
+      await loadFixture(tab, origin);
+      assert.equal(await tab.evaluate(`fixtureApi('/auth/login', {
+        method: 'POST', body: JSON.stringify({email: 'fixture@example.test', password: 'test-only-password'})
+      }).then(x => x.user.id)`), user.id);
+    }
+    assert.ok(session && !session.revokedAt, 'Login must create a valid server-side refresh session.');
+    assert.equal(await tab.evaluate(`fetch(${JSON.stringify(`${origin}/api/v1/auth/persistence-control`)},
+      {credentials:'include'}).then(response => response.status)`), 204);
+
+    const cookiesBefore = await tab.send('Network.getCookies', { urls: [`${origin}/api/v1/auth/me`] });
+    const now = Date.now() / 1000;
+    assert.ok(cookiesBefore.cookies?.some((cookie) =>
+      cookie.name === 'cp_refresh' && cookie.httpOnly && !cookie.session && cookie.sameSite === 'Lax' &&
+      cookie.domain === '127.0.0.1' && cookie.path === '/api/v1/auth' && !cookie.secure &&
+      cookie.expires > now && cookie.expires <= now + 24 * 60 * 60));
+    assert.ok(cookiesBefore.cookies?.some((cookie) => cookie.name === 'cp_access' && cookie.httpOnly && cookie.session));
+    assert.ok(cookiesBefore.cookies?.some((cookie) => cookie.name === 'p0_profile_control' && !cookie.session));
+    assert.equal(await tab.evaluate('document.cookie.includes("cp_refresh=")'), false);
+    await tab.send('Network.deleteCookies', { name: 'cp_access', url: `${origin}/` });
+    const persisted = new Set<string>();
+    if (checkProfilePersistence) {
+      await closeProfile();
+      const { DatabaseSync } = await import('node:sqlite');
+      const store = new DatabaseSync(join(profile, 'Default', 'Network', 'Cookies'), { readOnly: true });
+      try {
+        for (const row of store.prepare(
+          "SELECT name FROM cookies WHERE name IN ('cp_refresh', 'p0_profile_control') AND is_persistent = 1",
+        ).all()) {
+          if (typeof row.name === 'string') persisted.add(row.name);
+        }
+      } finally {
+        store.close();
+      }
+      tab = await launch();
+    } else {
+      // A fresh document loses all client memory while retaining the actual browser's cookies.
+      await tab.send('Page.navigate', { url: 'about:blank' });
+      await waitFor(tab, 'location.href === "about:blank"', 'a fresh document');
+      assert.equal(await tab.evaluate('typeof window.fixtureApi'), 'undefined');
+    }
+    const cookiesAfterRestart = await tab.send('Network.getCookies', { urls: [`${origin}/api/v1/auth/me`] });
+    if (checkProfilePersistence && !persisted.has('p0_profile_control')) {
+      assert.ok(!cookiesAfterRestart.cookies?.some(({ name }) => name === 'p0_profile_control'));
+      if (useRealUi) {
+        await tab.send('Page.navigate', { url: `${webOrigin}/dashboard` });
+        await waitFor(tab, "location.pathname === '/login'", 'the unauthenticated CRM sign-in route');
+      }
+      assert.fail('The browser profile did not write or restore the independent persistent control cookie.');
+    }
+    if (checkProfilePersistence) {
+      assert.ok(persisted.has('cp_refresh'), 'The browser profile wrote the control but did not write the CRM refresh cookie.');
+    }
+    assert.ok(cookiesAfterRestart.cookies?.some((cookie) => cookie.name === 'cp_refresh'));
+    assert.ok(!cookiesAfterRestart.cookies?.some((cookie) => cookie.name === 'cp_access'));
+    if (useRealUi) {
+      await tab.send('Page.navigate', { url: `${webOrigin}/dashboard` });
+      await waitFor(tab, `location.pathname === '/dashboard' &&
+        [...document.querySelectorAll('p')].some(element => element.textContent === 'Fixture')`, 'the restored CRM dashboard');
+      await tab.evaluate(`(async () => {
+        window.fixtureApi = (await import(${JSON.stringify(`${origin}/browser-client.js`)})).apiRequest;
+      })()`);
+    } else {
+      await loadFixture(tab, origin);
+    }
+    const rawStatus = (path: string, method = 'GET') =>
+      `fetch(${JSON.stringify(`${origin}/api/v1${path}`)}, {
+        method: ${JSON.stringify(method)}, credentials: "include", cache: "no-store"
+      }).then(response => response.status)`;
+    assert.equal(await tab.evaluate('fixtureApi("/auth/me").then(x => x.user.id)'), user.id);
+    assert.equal(await tab.evaluate(rawStatus('/fixture-sensitive', 'POST')), 201);
+    user.roles = [{ role: { code: 'ACCOUNTANT' } }];
+    assert.equal(await tab.evaluate(rawStatus('/fixture-sensitive', 'POST')), 403);
+    user.roles = [{ role: { code: 'ADMIN' } }];
+    user.active = false;
+    assert.equal(await tab.evaluate(rawStatus('/auth/me')), 401);
+    user.active = true;
+
+    const refreshStatus = rawStatus('/auth/refresh', 'POST');
+    const initialExpiry = session.expiresAt;
+    session.expiresAt = new Date(Date.now() - 1);
+    assert.equal(await tab.evaluate(refreshStatus), 401);
+    session.expiresAt = initialExpiry;
+    const initialCreation = session.createdAt;
+    session.createdAt = new Date(Date.now() - 24 * 60 * 60 * 1000 - 1000);
+    assert.equal(await tab.evaluate(refreshStatus), 401);
+    session.createdAt = initialCreation;
+    session.revokedAt = new Date();
+    assert.equal(await tab.evaluate(refreshStatus), 401);
+    session.revokedAt = null;
+    user.active = false;
+    assert.equal(await tab.evaluate(refreshStatus), 401);
+    assert.equal(Object.prototype.toString.call(session.revokedAt), '[object Date]');
+    user.active = true;
+    session.revokedAt = null; // Reset the synthetic fixture for its independent logout-race scenario.
+
+    await tab.send('Network.deleteCookies', { name: 'cp_access', url: `${origin}/` });
+    const beforeConcurrent = refreshCalls;
+    assert.deepEqual(await tab.evaluate(`Promise.all([
+      fixtureApi('/auth/me').then(result => result.user.id),
+      fixtureApi('/auth/me').then(result => result.user.id)
+    ])`), [user.id, user.id]);
+    assert.equal(refreshCalls - beforeConcurrent, 1);
+    await tab.send('Network.deleteCookies', { name: 'cp_access', url: `${origin}/` });
+    holdRefresh = true;
+    await tab.evaluate(`window.racingBootstrap = fixtureApi('/auth/me').then(
+      () => 'unexpected success', (error) => error.message
+    ); undefined`);
+    const preparationTimeout = AbortSignal.timeout(5_000);
+    await Promise.race([
+      refreshPrepared,
+      once(preparationTimeout, 'abort').then(() => { throw new Error('The racing refresh never reached the API.'); }),
+    ]);
+    await tab.evaluate('fixtureApi("/auth/logout", {method:"POST"})');
+    const afterLogout = await tab.send('Network.getCookies', { urls: [`${origin}/api/v1/auth/me`] });
+    assert.ok(!afterLogout.cookies?.some(({ name }) => ['cp_refresh', 'cp_access'].includes(name)));
+    releaseResponse();
+    assert.equal(await tab.evaluate('racingBootstrap'), 'Authentication required.');
+    assert.equal(await tab.evaluate(rawStatus('/auth/me')), 401);
+    assert.equal(await tab.evaluate(refreshStatus), 401);
+    assert.equal(Object.prototype.toString.call(session.revokedAt), '[object Date]');
+  } finally {
+    releaseResponse();
+    if (transport?.pid && transport.exitCode === null && transport.signalCode === null) {
+      try {
+        await closeProfile();
+      } catch {
+        const exited = once(transport, 'exit', { signal: AbortSignal.timeout(5_000) });
+        transport.kill();
+        await exited.catch(() => {});
+      }
+    }
+    browser?.close();
+    if (next?.pid && next.exitCode === null && next.signalCode === null) {
+      const exited = once(next, 'exit', { signal: AbortSignal.timeout(5_000) });
+      if (next.connected) next.send('shutdown');
+      else next.kill();
+      await exited.catch(() => { next?.kill(); });
+    }
+    if (nextOutput) {
+      const nextCache = resolve(process.cwd(), '../web/.next');
+      const withinCache = relative(nextCache, resolve(nextOutput));
+      if (/^p0-browser-[A-Za-z0-9]+$/.test(withinCache)) {
+        await rm(nextOutput, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+      }
+    }
+    await app.close();
+    const withinTemp = relative(tempRoot, resolve(profile));
+    if (withinTemp.startsWith('nusrv-p0-chrome-') && !isAbsolute(withinTemp)) {
+      await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+    }
+  }
+}, 150_000);
+)) && !document.querySelector('form button[type=submit]').disabled)`, 'the CRM sign-in form');
       await tab.evaluate(`(() => {
         document.querySelector('[name=email]').value = 'fixture@example.test';
         document.querySelector('[name=password]').value = 'test-only-password';

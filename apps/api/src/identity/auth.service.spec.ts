@@ -14,6 +14,7 @@ function userWithPassword(passwordHash: string) {
     failedAttempts: 0,
     lockedUntil: null,
     mfaEnabled: false,
+    passwordChangeRequired: false,
     roles: [{ role: { code: 'ADMIN' } }],
   };
 }
@@ -145,7 +146,7 @@ describe('AuthService', () => {
     const update = jest.fn(() => Promise.resolve({ ...user, failedAttempts: 5 }));
     const updateMany = jest.fn<
       (input: {
-        where: { id: string; failedAttempts: { gte: number } };
+        where: { id: string; failedAttempts: { gte: number }; passwordHash: string; active: boolean };
         data: { lockedUntil: Date };
       }) => Promise<{ count: number }>
     >(() => Promise.resolve({ count: 1 }));
@@ -168,14 +169,14 @@ describe('AuthService', () => {
 
     expect(update).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenCalledWith({
-      where: { id: user.id },
+      where: { id: user.id, active: true, passwordHash: user.passwordHash, OR: [{ lockedUntil: null }, { lockedUntil: { lte: expect.any(Date) as Date } }] },
       data: { failedAttempts: { increment: 1 } },
     });
     expect(updateMany).toHaveBeenCalledTimes(1);
     const lockCall = updateMany.mock.calls[0]?.[0];
     if (!lockCall) throw new Error('Expected the conditional lock-setting call');
     // Conditional on current state — not a plain update() by id alone.
-    expect(lockCall.where).toEqual({ id: user.id, failedAttempts: { gte: 5 } });
+    expect(lockCall.where).toMatchObject({ id: user.id, active: true, passwordHash: user.passwordHash, failedAttempts: { gte: 5 } });
     expect(lockCall.data.lockedUntil).toBeInstanceOf(Date);
 
     expect(recordAudit).toHaveBeenCalledTimes(1);
@@ -214,7 +215,7 @@ describe('AuthService', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
 
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: user.id, failedAttempts: { gte: 5 } },
+      where: { id: user.id, active: true, passwordHash: user.passwordHash, failedAttempts: { gte: 5 }, OR: [{ lockedUntil: null }, { lockedUntil: { lte: expect.any(Date) as Date } }] },
       data: { lockedUntil: expect.any(Date) as Date },
     });
     // The conditional write returning count:0 is not treated as an error — there is nothing further
