@@ -2,7 +2,7 @@ import { jest } from '@jest/globals';
 import { RenewalQueueService } from './renewal-queue.service';
 
 describe('RenewalQueueService', () => {
-  it('registers one timezone-aware BullMQ daily scheduler', async () => {
+  it('registers the daily scheduler and independent case-only scheduler', async () => {
     const queue = { upsertJobScheduler: jest.fn(() => Promise.resolve({})) };
     const service = new RenewalQueueService(
       queue as never,
@@ -15,6 +15,11 @@ describe('RenewalQueueService', () => {
       { pattern: '0 5 0 * * *', tz: 'Asia/Amman' },
       { name: 'evaluate-renewals', data: { trigger: 'scheduled' } },
     );
+    expect(queue.upsertJobScheduler).toHaveBeenCalledWith(
+      'periodic-renewal-reconciliation', { every: 120_000 },
+      expect.objectContaining({ name: 'reconcile-renewal-cases', data: { trigger: 'scheduled' } }),
+    );
+    expect(queue.upsertJobScheduler).toHaveBeenCalledTimes(2);
   });
 
   it('queues an audited manual run without executing in the HTTP lifecycle', async () => {
