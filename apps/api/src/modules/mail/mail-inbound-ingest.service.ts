@@ -443,6 +443,7 @@ export class MailInboundIngestService {
       const transactionResult = await this.prisma.$transaction(async (tx) => {
         const correlation = await this.correlation.correlate(tx, {
           mailConfigurationId: mailConfiguration.id,
+          mailboxBillingEntityId: mailConfiguration.billingEntityId,
           fromAddress: message.fromAddress,
           subject,
           occurredAt,
