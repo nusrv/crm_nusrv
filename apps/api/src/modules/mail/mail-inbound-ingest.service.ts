@@ -1,3 +1,4 @@
+import { conflictingMailbox } from './mailbox-issuer-policy';
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../database/prisma.service';
@@ -126,6 +127,11 @@ export class MailInboundIngestService {
     const configs = enabledConfigs.filter((row) => isMailConfigEnvironmentAllowed(row.environment, nodeEnv));
 
     for (const mailConfiguration of configs) {
+      if (conflictingMailbox(mailConfiguration, enabledConfigs)) {
+        summary.configsSkipped += 1;
+        await this.health.record(mailConfiguration.id, HealthStatus.UNAVAILABLE, 'Mailbox address conflicts with another operational configuration.');
+        continue;
+      }
       // §4 — each MailConfiguration gets its own try/catch/finally-close isolation: one mailbox's
       // failure (connection error, cursor inconsistency, etc.) must never abort the loop for the
       // rest.

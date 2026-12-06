@@ -92,7 +92,9 @@ export class OperatorReplyService {
         const customerId = original.thread.customerId;
         if (!customerId || (await this.emailResolution.resolvePrimaryRecipient(customerId, tx))?.email !== original.recipient)
           throw new ConflictException('The original recipient is no longer registered for this thread.');
-        const config = this.mailConfigResolver.resolvePinned(original.mailConfiguration, { checkCutover: false });
+        const issuer = await tx.customer.findUnique({ where: { id: customerId }, select: { billingEntityId: true } });
+        if (!issuer || original.thread.mailConfigurationId !== original.mailConfigurationId) throw new UnprocessableEntityException('Reply mailbox issuer mismatch.');
+        const config = await this.mailConfigResolver.resolveIssuerPinned(original.mailConfiguration, issuer.billingEntityId, { checkCutover: false });
         if (!config.usable) throw new UnprocessableEntityException('Reply mailbox is unavailable.');
         const now = this.clock.now();
         const { subject, bodyText, inReplyTo, references } = original.emailMessage;
@@ -162,19 +164,17 @@ export class OperatorReplyService {
     // Operator-originated replies are independent of automatic-reminder cutover.
     // Keep the mailbox enablement/environment gates, but do not strand a
     // human-approved reply behind an unrelated outbound scheduler watermark.
-    const configResolution = this.mailConfigResolver.resolvePinned(
-      thread.mailConfiguration,
-      { checkCutover: false },
-    );
-    if (!configResolution.usable) {
-      throw new UnprocessableEntityException(`Reply mailbox is unavailable (${configResolution.reason}).`);
-    }
+
 
     // §8 — recipient resolved server-side only; a thread with no attributed customer (e.g. an
     // unresolved Slice C sender) has no authoritative recipient at all.
     if (!thread.customerId) {
       throw new UnprocessableEntityException('This thread has no attributed customer; no authoritative recipient is available.');
     }
+    const issuer = await this.prisma.customer.findUnique({ where: { id: thread.customerId }, select: { billingEntityId: true } });
+    if (!issuer) throw new UnprocessableEntityException('Customer is unavailable.');
+    const configResolution = await this.mailConfigResolver.resolveIssuerPinned(thread.mailConfiguration, issuer.billingEntityId, { checkCutover: false });
+    if (!configResolution.usable) throw new UnprocessableEntityException(`Reply mailbox is unavailable (${configResolution.reason}).`);
     const resolvedRecipient = await this.emailResolution.resolvePrimaryRecipient(thread.customerId);
     if (!resolvedRecipient) {
       throw new UnprocessableEntityException('No active primary email address is on file for this customer.');

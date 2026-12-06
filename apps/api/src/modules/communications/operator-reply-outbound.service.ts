@@ -237,15 +237,7 @@ export class OperatorReplyOutboundService {
       select: { id: true },
     });
     if (!actor) return { kind: 'cancel', reason: 'human_approval_required' };
-    // §9 — always the thread's own pinned mailbox; never re-resolved to a different one.
-    const configResolution = this.mailConfigResolver.resolvePinned(
-      await this.prisma.mailConfiguration.findUnique({ where: { id: row.mailConfigurationId } }),
-      { checkCutover: false },
-    );
-    if (!configResolution.usable) {
-      return { kind: 'defer', reason: `mail_configuration_unusable:${configResolution.reason}` };
-    }
-
+    // Never route a customer reply through a GLOBAL or another issuer's mailbox.
     const attempted = row.attempts > 0 || Boolean(row.resendOfId);
     if (row.resendOfId && await hasRecordedSmtpAcceptance(this.prisma, 'OperatorReplyOutbox', row.resendOfId)) {
       return { kind: 'cancel', reason: 'previous_attempt_accepted_by_smtp' };
@@ -255,10 +247,13 @@ export class OperatorReplyOutboundService {
         ? { kind: 'cancel', reason: 'no_customer_attributed' }
         : { kind: 'defer', reason: 'no_customer_attributed' };
     }
-    const billingEntityId = configResolution.config.billingEntityId;
-    if (row.thread.mailConfigurationId !== row.mailConfigurationId || (billingEntityId && !(await this.prisma.customer.findFirst({
-      where: { id: row.thread.customerId, billingEntityId }, select: { id: true },
-    })))) return { kind: 'defer', reason: 'mail_configuration_unusable:PINNED_CONFIGURATION_ISSUER_MISMATCH' };
+    const customer = await this.prisma.customer.findUnique({ where: { id: row.thread.customerId }, select: { billingEntityId: true } });
+    if (!customer || row.thread.mailConfigurationId !== row.mailConfigurationId) return { kind: 'defer', reason: 'mail_configuration_unusable:PINNED_CONFIGURATION_ISSUER_MISMATCH' };
+    const configResolution = await this.mailConfigResolver.resolveIssuerPinned(
+      await this.prisma.mailConfiguration.findUnique({ where: { id: row.mailConfigurationId } }),
+      customer.billingEntityId, { checkCutover: false },
+    );
+    if (!configResolution.usable) return { kind: 'defer', reason: `mail_configuration_unusable:${configResolution.reason}` };
     const resolved = await this.emailResolution.resolvePrimaryRecipient(row.thread.customerId);
 
     if (!resolved) {

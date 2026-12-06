@@ -53,6 +53,10 @@ export class MailInboundCorrelationService {
   ) {}
 
   async correlate(tx: TxClient, params: CorrelationParams): Promise<CorrelationOutcome> {
+    // GLOBAL has no legal issuer identity. Preserve the message for human review only.
+    if (!params.mailboxBillingEntityId) {
+      return this.createGeneralThread(tx, params, null, ThreadStatus.HUMAN_REVIEW, ClassificationStatus.HUMAN_REVIEW);
+    }
     const inReplyToToken = parsePrimaryMessageId(params.inReplyToHeader);
     const referenceTokens = parseMessageIdTokens(params.referencesHeader);
 
@@ -169,7 +173,7 @@ export class MailInboundCorrelationService {
         const globalSender = await this.senderResolution.resolveSenderCustomer(params.fromAddress, tx);
         if (globalSender.outcome !== 'unattributed') return quarantine();
       }
-      if (sender.outcome === 'unique' && sender.customerId !== thread.customerId) {
+      if (sender.outcome === 'ambiguous' || (sender.outcome === 'unique' && sender.customerId !== thread.customerId)) {
         // §20 — sender conflicts with the thread's Customer: preserve the match, never rewrite
         // the thread's Customer, escalate for a human to look at.
         classificationStatus = ClassificationStatus.HUMAN_REVIEW;

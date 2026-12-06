@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service';
 import type { MutationContext } from '../../common/mutation-context';
 import { throwMappedPrismaError } from '../../common/prisma-errors';
@@ -14,6 +14,7 @@ import { ImapMailboxReaderFactory } from './imap-mailbox-reader-factory';
 import { MailHealthService } from './mail-health.service';
 import { MailImapHealthService } from './mail-imap-health.service';
 import { SmtpMailTransport } from './smtp-mail-transport';
+import { conflictingMailbox, type MailboxIdentity } from './mailbox-issuer-policy';
 
 export type MailAuthModeInput =
   | { authMode: 'BASIC'; password: string }
@@ -125,7 +126,10 @@ export class MailSettingsService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
+        if (billingEntityId && !(await tx.billingEntity.findFirst({ where: { id: billingEntityId, active: true }, select: { id: true } }))) throw new BadRequestException('Select an active billing entity.');
         const record = await tx.mailConfiguration.create({ data });
+        await this.requireUniqueMailbox(tx, record);
         const safe = this.serialize(record);
         await this.audit.record(
           {
@@ -203,15 +207,18 @@ export class MailSettingsService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
         const record = await tx.mailConfiguration.update({
           where: {
             id,
             enabled: existing.enabled,
             outboundSendEnabled: existing.outboundSendEnabled,
             outboundSendCutoverAt: existing.outboundSendCutoverAt,
+            updatedAt: existing.updatedAt,
           },
           data,
         });
+        await this.requireUniqueMailbox(tx, record);
         const safe = this.serialize(record);
         await this.audit.record(
           {
@@ -283,6 +290,11 @@ export class MailSettingsService {
       await this.mailHealth.record(id, HealthStatus.UNAVAILABLE, `Manual SMTP connection test failed: ${sanitized}`);
       return { success: false, timestamp, message: sanitized };
     }
+  }
+
+  private async requireUniqueMailbox(tx: Prisma.TransactionClient, candidate: MailboxIdentity) {
+    const rows = await tx.mailConfiguration.findMany({ where: { enabled: true }, select: { id: true, billingEntityId: true, enabled: true, inboundSyncEnabled: true, outboundSendEnabled: true, smtpUsername: true, imapUsername: true, fromAddress: true } });
+    if (conflictingMailbox(candidate, rows)) throw new ConflictException('Mailbox or From address already belongs to another operational configuration. Disable the conflicting configuration before activation.');
   }
 
   private currentAuthMode(existing: MailConfiguration): 'BASIC' | 'MICROSOFT_OAUTH2' {

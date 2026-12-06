@@ -4,6 +4,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { ClockService } from '../../time/clock.service';
 import type { MailConfiguration } from '../../generated/prisma/client';
 import { isMailConfigEnvironmentAllowed } from './mail-environment-guard';
+import { hasMailboxConflict, isIssuerMailbox } from './mailbox-issuer-policy';
 
 export type MailConfigurationUnusableReason =
   | 'BILLING_ENTITY_OVERRIDE_DISABLED'
@@ -14,7 +15,9 @@ export type MailConfigurationUnusableReason =
   | 'OUTBOUND_SEND_CUTOVER_NOT_REACHED'
   | 'PINNED_CONFIGURATION_MISSING'
   | 'PINNED_CONFIGURATION_DISABLED'
-  | 'PINNED_CONFIGURATION_ISSUER_MISMATCH';
+  | 'PINNED_CONFIGURATION_ISSUER_MISMATCH'
+  | 'ISSUER_MAILBOX_REQUIRED'
+  | 'MAILBOX_IDENTITY_CONFLICT';
 
 export type MailConfigurationResolution =
   | { usable: true; config: MailConfiguration }
@@ -23,6 +26,7 @@ export type MailConfigurationResolution =
 export interface ResolveOutboundOptions {
   /** false for OperatorReplyOutboundService only — see resolvePinned()'s doc comment. */
   checkCutover: boolean;
+  requireIssuerMailbox?: boolean;
 }
 
 const DEFAULT_RESOLVE_OUTBOUND_OPTIONS: ResolveOutboundOptions = { checkCutover: true };
@@ -55,9 +59,12 @@ export class MailConfigurationResolverService {
     const override = await this.prisma.mailConfiguration.findFirst({ where: { billingEntityId } });
     if (override) {
       if (!override.enabled) return { usable: false, reason: 'BILLING_ENTITY_OVERRIDE_DISABLED' };
-      return this.applyOutboundGuards(override, options);
+      const result = this.applyOutboundGuards(override, options);
+      if (result.usable && options.requireIssuerMailbox && await hasMailboxConflict(this.prisma, override)) return { usable: false, reason: 'MAILBOX_IDENTITY_CONFLICT' };
+      return result;
     }
 
+    if (options.requireIssuerMailbox) return { usable: false, reason: 'ISSUER_MAILBOX_REQUIRED' };
     const global = await this.prisma.mailConfiguration.findFirst({
       where: { billingEntityId: null },
     });
@@ -85,6 +92,13 @@ export class MailConfigurationResolverService {
     if (!config) return { usable: false, reason: 'PINNED_CONFIGURATION_MISSING' };
     if (!config.enabled) return { usable: false, reason: 'PINNED_CONFIGURATION_DISABLED' };
     return this.applyOutboundGuards(config, options);
+  }
+
+  async resolveIssuerPinned(config: MailConfiguration | null, issuerId: string, options: ResolveOutboundOptions = DEFAULT_RESOLVE_OUTBOUND_OPTIONS): Promise<MailConfigurationResolution> {
+    if (config && !isIssuerMailbox(config, issuerId)) return { usable: false, reason: 'PINNED_CONFIGURATION_ISSUER_MISMATCH' };
+    const result = this.resolvePinned(config, options);
+    if (result.usable && await hasMailboxConflict(this.prisma, result.config)) return { usable: false, reason: 'MAILBOX_IDENTITY_CONFLICT' };
+    return result;
   }
 
   private applyEnvironmentGuard(config: MailConfiguration): MailConfigurationResolution {

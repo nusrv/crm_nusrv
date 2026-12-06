@@ -282,12 +282,9 @@ export class MailOutboundService {
       const pinned = await this.prisma.mailConfiguration.findUnique({
         where: { id: thread.mailConfigurationId },
       });
-      if (pinned?.billingEntityId && pinned.billingEntityId !== row.customer.billingEntityId) {
-        return { usable: false, reason: 'PINNED_CONFIGURATION_ISSUER_MISMATCH' };
-      }
-      return this.mailConfigResolver.resolvePinned(pinned);
+      return this.mailConfigResolver.resolveIssuerPinned(pinned, row.customer.billingEntityId);
     }
-    return this.mailConfigResolver.resolveForOutbound(row.customer.billingEntityId);
+    return this.mailConfigResolver.resolveForOutbound(row.customer.billingEntityId, { checkCutover: true, requireIssuerMailbox: true });
   }
 
   private async evaluateEligibility(row: OutboxContext, now: Date): Promise<EligibilityResult> {
