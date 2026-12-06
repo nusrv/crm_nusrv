@@ -54,6 +54,7 @@ function harness(status = 'FAWTARA_ACCEPTED') {
       findUnique: jest.fn(() => Promise.resolve(persisted)),
       findFirst: jest.fn(() => Promise.resolve(persisted)),
       create: paymentCreate,
+      delete: jest.fn(() => Promise.resolve(originalPayment)),
     },
     paymentReceipt: {
       findUnique: jest.fn((args: unknown): Promise<{ id: string; paymentId: string } | null> => {
@@ -65,10 +66,12 @@ function harness(status = 'FAWTARA_ACCEPTED') {
         revisions: [originalRevision],
       })),
       create: receiptCreate,
+      deleteMany: jest.fn(() => Promise.resolve({ count: 1 })),
     },
     paymentReceiptRevision: {
       findUnique: jest.fn(() => Promise.resolve(null)),
       create: revisionCreate,
+      deleteMany: jest.fn(() => Promise.resolve({ count: 1 })),
     },
   };
   const prisma = {
@@ -96,6 +99,16 @@ function paymentRequest(override: Record<string, unknown> = {}) {
 }
 
 describe('P1 PaymentsService — official-only collection and receipt integrity', () => {
+  it('permanently deletes the selected payment and associated receipt without requiring a reason', async () => {
+    const h = harness('DRAFT');
+    h.tx.payment.findFirst.mockResolvedValueOnce(originalPayment);
+    await expect(h.service.remove('invoice-1', 'payment-1', 'admin-1')).resolves.toEqual({ id: 'payment-1', deleted: true });
+    expect(h.tx.paymentReceiptRevision.deleteMany).toHaveBeenCalledWith({ where: { receipt: { paymentId: 'payment-1' } } });
+    expect(h.tx.paymentReceipt.deleteMany).toHaveBeenCalledWith({ where: { paymentId: 'payment-1' } });
+    expect(h.tx.payment.delete).toHaveBeenCalledWith({ where: { id: 'payment-1' } });
+    expect(h.auditRecord).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'payment.deleted', actorId: 'admin-1' }), h.tx);
+  });
+
   it('refuses to record a payment or receipt before officialization', async () => {
     const h = harness('DRAFT');
     await expect(h.service.record('invoice-1', paymentRequest(), 'admin-1')).rejects.toThrow(ConflictException);

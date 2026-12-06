@@ -189,6 +189,23 @@ export class PaymentsService {
     });
   }
 
+  async remove(invoiceId: string, paymentId: string, actorId: string) {
+    return this.write(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${invoiceId} FOR UPDATE`;
+      const payment = await tx.payment.findFirst({ where: { id: paymentId, invoiceId } });
+      if (!payment) throw new NotFoundException('Payment not found.');
+      const revisions = await tx.paymentReceiptRevision.deleteMany({ where: { receipt: { paymentId } } });
+      const receipts = await tx.paymentReceipt.deleteMany({ where: { paymentId } });
+      await tx.payment.delete({ where: { id: paymentId } });
+      await this.audit.record({
+        actorType: ActorType.USER, actorId, eventKey: 'payment.deleted', subjectType: 'Payment', subjectId: paymentId,
+        oldState: { invoiceId, amount: payment.amount.toString(), currency: payment.currency },
+        newState: { deleted: true }, metadata: { receipts: receipts.count, revisions: revisions.count },
+      }, tx);
+      return { id: paymentId, deleted: true };
+    });
+  }
+
   async getReceipt(invoiceId: string, paymentId: string) {
     const receipt = await this.prisma.paymentReceipt.findFirst({
       where: { paymentId, payment: { invoiceId } },

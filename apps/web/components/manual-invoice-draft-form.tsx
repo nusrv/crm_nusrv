@@ -230,7 +230,7 @@ export function ManualInvoiceDraftForm({
         {query && sourceResult?.query === query && <Notice message={sourceResult.error ?? ''} />}
         {query && sourceResult?.query === query && !sourceResult.error && sourceOptions.length === 0 &&
           <p className="muted text-sm">No eligible results. Try another search.</p>}
-        {mode === 'REGISTERED' && <p className="muted text-sm">Saved customer details populate the invoice snapshot. You can review missing details in the draft editor.</p>}
+        {mode === 'REGISTERED' && <p className="muted text-sm">Customer details are filled automatically.</p>}
         {mode === 'SUBSCRIPTION' && <p className="muted text-sm">The saved service period and price will populate the draft. To invoice a specific accepted renewal, use its renewal case instead.</p>}
       </div>}
       {mode === 'ONE_TIME' && <>

@@ -164,7 +164,6 @@ export function SettingsManager() {
             <button className="button-secondary" type="button" onClick={() => setTab('health')}>Integration health</button>
             <button className="button-secondary" type="button" onClick={() => setTab('ai')}>Advanced: AI — inactive</button>
           </div>
-          <p className="muted mt-3 text-sm">AI processing and external JoFotara issuance remain deferred. Manage issuer legal details and manual invoice presentation under Billing Entities.</p>
         </section>}
         {!groups.length && !canViewIntegrations && <Notice message="No settings are available for your current role." />}
       </div>}
@@ -731,7 +730,7 @@ function AiSettingsSection({ canManage }: { canManage: boolean }) {
         </Modal>
       )}
       <section className="panel">
-        <p>AI processing <strong>Inactive (deferred)</strong></p>
+        <p>AI processing <strong>Inactive</strong></p>
         <p>Provider: {aiProviderLabel(settings.provider)}</p>
         <p>Model: {settings.model ?? 'Not configured'}</p>
         <p>API key: {settings.apiKeyConfigured ? 'Configured' : 'Not configured'}</p>
@@ -831,7 +830,7 @@ function IntegrationHealthSection() {
             <td>{overview.ai.health?.status ?? 'Never checked'}</td>
             <td>{overview.ai.health ? new Date(overview.ai.health.checkedAt).toLocaleString() : '—'}</td>
             <td>{overview.ai.health?.message ?? '—'}</td>
-            <td className="muted">Deferred — operational AI processing is inactive.</td>
+            <td className="muted">Inactive</td>
           </tr>
         </tbody>
       </table>

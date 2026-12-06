@@ -476,7 +476,7 @@ export function SubscriptionModal({
                 </select>
               </label>
               <Field
-                label="Name / sold package snapshot"
+                label="Package name"
                 name="name"
                 required
                 value={editing?.name}

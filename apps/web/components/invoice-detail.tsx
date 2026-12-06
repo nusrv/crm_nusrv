@@ -540,24 +540,29 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
               value={invoice.currencyCode}
               required
             />
-            <Field label="Official subtotal" name="officialSubtotal" type="number" required />
+            <Field label="Official subtotal" name="officialSubtotal" type="number" value={invoice.subtotal} required />
             <Field
               label="Official discount total"
               name="officialDiscountTotal"
+              value={invoice.discountTotal}
               type="number"
               required
             />
-            <Field label="Official tax total" name="officialTaxTotal" type="number" required />
+            <Field label="Official tax total" name="officialTaxTotal" type="number" value={invoice.taxTotal} required />
             <Field
               label="Official grand total"
               name="officialGrandTotal"
+              value={invoice.grandTotal}
               type="number"
               required
             />
-            <label className="field field-wide">
-              <span>Official EINV_QR payload / Base64</span>
-              <textarea name="qrPayload" rows={3} />
-            </label>
+            <details className="field-wide">
+              <summary>Additional official details</summary>
+              <label className="field">
+                <span>QR payload (optional)</span>
+                <textarea name="qrPayload" rows={3} />
+              </label>
+            </details>
             <label className="field field-wide">
               <span>Official QR image (PNG/JPEG/WebP, max 40 KB)</span>
               <input

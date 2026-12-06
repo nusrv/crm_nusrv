@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Req } from '@nestjs/common';
 import { Roles } from '../../identity/roles.decorator';
 import type { AuthenticatedRequest } from '../../identity/auth-user';
 import { PaymentsService } from './payments.service';
@@ -11,6 +11,7 @@ export class PaymentsController {
  @Post(':paymentId/receipt') receipt(@Param('invoiceId') id: string, @Param('paymentId') payment: string, @Req() req: AuthenticatedRequest) { return this.payments.receipt(id,payment,req.user.id); }
  @Get(':paymentId/receipt') document(@Param('invoiceId') id: string, @Param('paymentId') payment: string) { return this.payments.getReceipt(id,payment); }
  @Patch(':paymentId/receipt') correct(@Param('invoiceId') id: string, @Param('paymentId') payment: string, @Body() input: unknown, @Req() req: AuthenticatedRequest) { return this.payments.correct(id, payment, input, req.user.id, false); }
+ @Delete(':paymentId') remove(@Param('invoiceId') id: string, @Param('paymentId') payment: string, @Req() req: AuthenticatedRequest) { return this.payments.remove(id, payment, req.user.id); }
  @Post(':paymentId/receipt/void') voidReceipt(@Param('invoiceId') id: string, @Param('paymentId') payment: string, @Body() input: unknown, @Req() req: AuthenticatedRequest) { return this.payments.correct(id, payment, input, req.user.id, true); }
 }
 

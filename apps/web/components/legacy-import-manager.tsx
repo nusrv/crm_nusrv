@@ -782,7 +782,7 @@ export function LegacyImportManager() {
                         </select>
                       </label>
                       <Text
-                        label="Sold package snapshot"
+                        label="Package details"
                         required
                         value={subscription.packageNameSnapshot}
                         onChange={(value) =>

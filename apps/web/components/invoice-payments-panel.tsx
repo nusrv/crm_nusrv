@@ -28,7 +28,7 @@ const methods = [
 export function InvoicePaymentsPanel({ invoiceId, eligible }: { invoiceId: string; eligible: boolean }) {
   const { can } = useControlPanel();
   if (!can('ADMIN')) return null;
-  return eligible ? <CollectionPanel invoiceId={invoiceId} /> : <section className="panel no-print"><h2>Payments and receipts</h2><button type="button" className="button-secondary" disabled>Payment Receipt</button><p className="muted">Record a verified official invoice first. Payment never controls renewal fulfillment.</p></section>;
+  return eligible ? <CollectionPanel invoiceId={invoiceId} /> : <section className="panel no-print"><h2>Payments and receipts</h2><button type="button" className="button-secondary" disabled>Payment Receipt</button><p className="muted">Record the official invoice first.</p></section>;
 }
 
 function CollectionPanel({ invoiceId }: { invoiceId: string }) {
@@ -83,6 +83,21 @@ function CollectionPanel({ invoiceId }: { invoiceId: string }) {
     }
   }
 
+  async function deletePayment(paymentId: string) {
+    if (busy) return;
+    try {
+      setBusy(true);
+      setError('');
+      await apiRequest(`${path}/${paymentId}`, { method: 'DELETE' });
+      setDocument(null);
+      await reload();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete payment.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function receipt(payment: Payment) {
     const url = `${path}/${payment.id}/receipt`;
     try {
@@ -120,8 +135,8 @@ function CollectionPanel({ invoiceId }: { invoiceId: string }) {
                 </button>{' '}
                 {current && !current.voided && <>
                   <button type="button" className="button-secondary" disabled={busy} onClick={() => { setSaved(false); setSuccess(''); setError(''); pending.current = null; setEditing({ payment, voiding: false }); }}>Correct receipt</button>{' '}
-                  <button type="button" className="button-secondary" disabled={busy} onClick={() => { setSaved(false); setSuccess(''); setError(''); pending.current = null; setEditing({ payment, voiding: true }); }}>Void receipt</button>
                 </>}
+                <button type="button" className="button-small danger" disabled={busy} onClick={() => void deletePayment(payment.id)}>Delete payment / receipt</button>
               </li>
             );
           })}

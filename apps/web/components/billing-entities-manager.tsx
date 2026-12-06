@@ -108,7 +108,7 @@ export function BillingEntitiesManager() {
           <details key={entity.id} className="panel mb-3">
             <summary>Issuer branding — {entity.name}</summary>
             <InvoiceBrandingEditor entityId={entity.id} onSaved={load} />
-            <details className="mt-4"><summary>Advanced — JoFotara settings (API deferred)</summary><JoFotaraConnections entityId={entity.id} /></details>
+            <details className="mt-4"><summary>Advanced — JoFotara settings (inactive)</summary><JoFotaraConnections entityId={entity.id} /></details>
           </details>
         ))}
       {formOpen && (
