@@ -10,12 +10,24 @@ const EVIDENCE = {
   authorizedBy: 'admin-1',
 };
 
+function attemptRow(resendOfId: string | null) {
+  return {
+    resendOfId,
+    customerId: 'customer-1',
+    subscriptionId: 'subscription-1',
+    customer: { billingEntityId: 'issuer-1' },
+    renewalCase: { dueDate: new Date('2026-11-30T00:00:00.000Z') },
+    purpose: 'REMINDER',
+    caseRevision: null,
+  };
+}
+
 type WorkerAttempt = {
   markAttempt(
     id: string,
     lease: Date,
     evidence: typeof EVIDENCE,
-    row: { resendOfId: string | null },
+    row: ReturnType<typeof attemptRow>,
   ): Promise<string | null>;
 };
 
@@ -29,7 +41,11 @@ function harness(prototype: object, table: 'communicationOutbox' | 'operatorRepl
     calls.push(input.data.status === 'CANCELLED' ? 'cancel-superseded' : 'reserve-attempt');
     return Promise.resolve({ count: 1 });
   });
-  const queryRaw = jest.fn(() => {
+  const queryRaw = jest.fn((sql: TemplateStringsArray) => {
+    if (sql.join('?').includes('FROM subscriptions s')) {
+      calls.push('lock-current-cycle');
+      return Promise.resolve([{ id: 'subscription-1' }]);
+    }
     calls.push('lock-original');
     return Promise.resolve([{ id: 'original-1' }]);
   });
@@ -58,9 +74,10 @@ describe.each([
 ] as const)('P1 late-acceptance resend barrier — %s', (_label, prototype, table) => {
   it('does not mark a new SMTP attempt if the original was accepted before the attempt boundary', async () => {
     const h = harness(prototype, table, true);
-    const result = await h.service.markAttempt('resend-1', LEASE, EVIDENCE, { resendOfId: 'original-1' });
+    const result = await h.service.markAttempt('resend-1', LEASE, EVIDENCE, attemptRow('original-1'));
     expect(result).toBeNull();
-    expect(h.calls).toEqual(['lock-original', 'check-original-evidence', 'cancel-superseded', 'audit-cancellation']);
+    const cycleLock = table === 'communicationOutbox' ? ['lock-current-cycle'] : [];
+    expect(h.calls).toEqual([...cycleLock, 'lock-original', 'check-original-evidence', 'cancel-superseded', 'audit-cancellation']);
     expect(h.updateMany).toHaveBeenCalledTimes(1);
     expect(h.record).toHaveBeenCalledTimes(1);
     expect(h.updateMany.mock.calls[0]![0].data.status).toBe('CANCELLED');
@@ -68,19 +85,21 @@ describe.each([
 
   it('locks the original before starting an explicitly authorized resend with no acceptance evidence', async () => {
     const h = harness(prototype, table, false);
-    const result = await h.service.markAttempt('resend-1', LEASE, EVIDENCE, { resendOfId: 'original-1' });
+    const result = await h.service.markAttempt('resend-1', LEASE, EVIDENCE, attemptRow('original-1'));
     expect(result).toMatch(/^[a-f0-9-]{36}$/i);
-    expect(h.calls).toEqual(['lock-original', 'check-original-evidence', 'reserve-attempt', 'audit-attempt']);
+    const cycleLock = table === 'communicationOutbox' ? ['lock-current-cycle'] : [];
+    expect(h.calls).toEqual([...cycleLock, 'lock-original', 'check-original-evidence', 'reserve-attempt', 'audit-attempt']);
     expect(h.updateMany).toHaveBeenCalledTimes(1);
     expect(h.record).toHaveBeenCalledTimes(1);
   });
 
   it('does not unnecessarily lock or inspect another outbox for an ordinary first send', async () => {
     const h = harness(prototype, table, true);
-    const result = await h.service.markAttempt('ordinary-1', LEASE, EVIDENCE, { resendOfId: null });
+    const result = await h.service.markAttempt('ordinary-1', LEASE, EVIDENCE, attemptRow(null));
     expect(result).toMatch(/^[a-f0-9-]{36}$/i);
-    expect(h.calls).toEqual(['reserve-attempt', 'audit-attempt']);
-    expect(h.queryRaw).not.toHaveBeenCalled();
+    const cycleLock = table === 'communicationOutbox' ? ['lock-current-cycle'] : [];
+    expect(h.calls).toEqual([...cycleLock, 'reserve-attempt', 'audit-attempt']);
+    expect(h.queryRaw).toHaveBeenCalledTimes(cycleLock.length);
     expect(h.findMany).not.toHaveBeenCalled();
   });
 });
