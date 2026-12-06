@@ -49,6 +49,10 @@ const outboxContextInclude = {
 
 type OutboxContext = Prisma.CommunicationOutboxGetPayload<{ include: typeof outboxContextInclude }>;
 
+class PreAttemptEligibilityChangedError extends Error {
+  constructor(readonly row: OutboxContext, readonly reason: string) { super(reason); }
+}
+
 type EligibilityResult =
   | {
       kind: 'eligible';
@@ -208,6 +212,9 @@ export class MailOutboundService {
       );
     } catch (error) {
       if (error instanceof OwnershipLostError) return 'conflict';
+      if (error instanceof PreAttemptEligibilityChangedError) {
+        return await this.resolveNonEligible(outboxId, error.row, { kind: 'cancel', reason: error.reason }, leaseToken);
+      }
       if (error instanceof PinnedMailboxConflictError) {
         return await this.deferToQueued(outboxId, 'mail_configuration_unusable:PINNED_MESSAGE_IDENTITY_CONFLICT', leaseToken) ? 'deferred' : 'conflict';
       }
@@ -552,6 +559,16 @@ export class MailOutboundService {
   ): Promise<string | null> {
     const attemptId = randomUUID();
     return this.prisma.$transaction(async (tx) => {
+      // The final eligibility read alone is not a transactional fence. Serialize with
+      // subscription/customer edits before recording the attempt, without holding locks
+      // across the external SMTP operation. Changes after this boundary are in-flight.
+      const current = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id
+        WHERE s.id = ${row.subscriptionId} AND c.id = ${row.customerId}
+        AND c.billing_entity_id = ${row.customer.billingEntityId}
+        AND s.renewal_date = ${row.renewalCase.dueDate}
+        AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' FOR UPDATE`;
+      if (!current.length) throw new PreAttemptEligibilityChangedError(row, 'subscription_or_issuer_changed_before_attempt');
       // Serialize a manually authorized resend with any late SMTP acceptance for the
       // ORIGINAL message. recordSuccess() updates that original outbox and writes its
       // acceptance evidence in one transaction; locking its row here makes evidence
@@ -592,7 +609,10 @@ export class MailOutboundService {
         },
         data: { attempts: { increment: 1 }, smtpRetrySafe: false },
       });
-      if (changed.count !== 1) return null;
+      // The workflow CAS may have failed while this worker still owns the lease.
+      // Roll back and cancel only if that same lease remains owned. No attempt
+      // evidence or uncertainty must be fabricated for a send that never started.
+      if (changed.count !== 1) throw new PreAttemptEligibilityChangedError(row, 'workflow_changed_before_attempt');
       await this.audit.record({
         actorType: ActorType.SYSTEM,
         eventKey: 'mail.send.attempt_started',

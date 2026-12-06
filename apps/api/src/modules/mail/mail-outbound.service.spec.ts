@@ -141,6 +141,7 @@ interface HarnessOptions {
    * for the next one (e.g. the success/failure record). Claim()'s own claim/reclaim updateMany
    * call is never counted — only the ownership-guarded mutations that follow it are. */
   reclaimAfterGuardedCalls?: number;
+  currentCycleAtAttempt?: boolean;
 }
 
 function buildHarness(options: HarnessOptions = {}) {
@@ -238,7 +239,7 @@ function buildHarness(options: HarnessOptions = {}) {
   });
   const txLike = {
     renewalCase: { updateMany: renewalCaseUpdateMany },
-    $queryRaw: jest.fn(() => Promise.resolve([{ id: persisted.id }])),
+    $queryRaw: jest.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('?').includes('FROM subscriptions s') && options.currentCycleAtAttempt === false ? [] : [{ id: persisted.id }])),
     communicationOutbox: { updateMany: communicationOutboxUpdateMany },
     emailMessage: { create: emailMessageCreate, update: emailMessageUpdate },
     integrationHealthEvent: { create: integrationHealthEventCreate },
@@ -1043,5 +1044,15 @@ describe('MailOutboundService replay quarantine', () => {
     const { service, transport } = buildHarness({ row });
     expect(await service.processOne(row.id)).toBe('cancelled');
     expect(transport.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('R6 SMTP attempt transaction fence', () => {
+  it('cancels when subscription or issuer changes after the final eligibility read but before the attempt', async () => {
+    const h = buildHarness({ currentCycleAtAttempt: false });
+    expect(await h.service.processOne(h.row.id)).toBe('cancelled');
+    expect(h.getPersistedRow()).toMatchObject({ status: 'CANCELLED', attempts: 0, smtpUncertain: false, lastError: 'subscription_or_issuer_changed_before_attempt' });
+    expect(h.transport.send).not.toHaveBeenCalled();
+    expect(h.audit.record.mock.calls.some(([event]) => event.eventKey === 'mail.send.attempt_started')).toBe(false);
   });
 });
