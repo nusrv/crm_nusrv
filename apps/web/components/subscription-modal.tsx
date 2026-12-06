@@ -312,13 +312,6 @@ export function SubscriptionModal({
 
   async function deleteSubscription() {
     if (!editing || saveState.busy) return;
-    if (
-      !window.confirm(
-        `Permanently delete subscription ${editing.subscriptionCode} (${editing.name})? This cannot be undone.`,
-      )
-    ) {
-      return;
-    }
     try {
       await apiRequest(`/subscriptions/${editing.id}`, { method: 'DELETE' });
       setError('');
@@ -627,7 +620,7 @@ export function SubscriptionModal({
                 <span>Status</span>
                 <select defaultValue={editing?.status ?? 'ACTIVE'} name="status">
                   <option>ACTIVE</option>
-                  <option>SUSPENDED</option>
+                  <option value="SUSPENDED">Inactive in CRM</option>
                   <option>CLOSED</option>
                 </select>
               </label>

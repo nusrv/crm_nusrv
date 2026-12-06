@@ -124,8 +124,8 @@ assert(!personalHtml.includes('Tax / National No.'));
 assert(!personalHtml.includes('87654321'));
 const draftHtml = render({ ...personal, status: 'DRAFT' });
 assert(!draftHtml.includes('DRAFT / NOT OFFICIAL'));
-assert(!draftHtml.includes('Seller Address'));
-assert(!draftHtml.includes('12345678'));
+assert(draftHtml.includes('Seller Address'));
+assert(draftHtml.includes('12345678'));
 assert(!draftHtml.includes('Official JoFotara QR'));
 assert(draftHtml.includes('personal-invoice-document'));
 assert(!draftHtml.includes('Layout proposal'));
@@ -243,7 +243,8 @@ const independentDraft = render(view({
   customerNameEnSnapshot: 'Draft one-time buyer',
   lines: [{ ...view().lines[0]!, taxRate: null }],
 }));
-assert(independentDraft.includes('Tax review required'));
+assert(!independentDraft.includes('Tax review required'));
+assert(!independentDraft.includes('null%'));
 assert(!independentDraft.includes('DRAFT / NOT OFFICIAL'));
 assert(!independentDraft.includes('Not issued'));
 assert(!independentDraft.includes('INV-1'));

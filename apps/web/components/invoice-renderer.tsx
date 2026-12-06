@@ -16,7 +16,7 @@ export function InvoiceRenderer({ invoice }: { invoice: InvoiceView }) {
   const presentation = readIssuerPresentation(invoice.issuerPresentationSnapshot);
   const visible = effectiveInvoiceVisibility(
     presentation?.visibility ?? defaultInvoiceVisibility(),
-    official,
+    true,
   );
   const details = presentation?.details ?? {};
   // Legacy invoices use only their own persisted issuer code, never today's profile.
@@ -186,8 +186,8 @@ export function InvoiceRenderer({ invoice }: { invoice: InvoiceView }) {
               <td>{l.unitPrice}</td>
               <td>{l.discountAmount}</td>
               <td>
-                {l.taxRate === null ? 'Tax review required' : `${l.taxRate}%`}
-                <small>{l.taxAmount}</small>
+                {l.taxRate === null ? '' : `${l.taxRate}%`}
+                {l.taxRate !== null && <small>{l.taxAmount}</small>}
               </td>
               <td>{money(l.lineTotal, invoice.currencyCode)}</td>
             </tr>

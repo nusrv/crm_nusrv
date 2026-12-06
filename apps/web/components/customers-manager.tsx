@@ -193,7 +193,7 @@ export function CustomersManager() {
   async function deactivate(customer: Customer) {
     if (
       !window.confirm(
-        `Deactivate ${customerDisplayName(customer)}? This does not delete any records. All of their ACTIVE subscriptions will be suspended and stop generating reminders; they are not automatically reactivated if the customer is reactivated later.`,
+        `Deactivate ${customerDisplayName(customer)}? This does not delete any records. Their subscriptions will become inactive for CRM tracking only. Hosting and email services are not affected.`,
       )
     )
       return;
@@ -209,7 +209,7 @@ export function CustomersManager() {
   async function reactivate(customer: Customer) {
     if (
       !window.confirm(
-        `Reactivate ${customerDisplayName(customer)}? Their subscriptions stay suspended — reactivate each one individually if it should resume.`,
+        `Reactivate ${customerDisplayName(customer)}? Their subscriptions remain inactive in CRM tracking until individually updated. Hosting and email services are not affected.`,
       )
     )
       return;
@@ -223,12 +223,6 @@ export function CustomersManager() {
   }
 
   async function deleteCustomer(customer: Customer) {
-    if (
-      !window.confirm(
-        `Permanently delete ${customerDisplayName(customer)} and all their subscriptions? This cannot be undone.`,
-      )
-    )
-      return;
     try {
       const result = await apiRequest<{ deletedSubscriptions: number }>(
         `/customers/${customer.id}`,
