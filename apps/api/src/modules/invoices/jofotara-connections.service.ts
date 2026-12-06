@@ -113,15 +113,19 @@ export class JoFotaraConnectionsService {
       await tx.$queryRaw`SELECT id FROM billing_entities WHERE id = ${billingEntityId} FOR UPDATE`;
       const record = await tx.joFotaraConnection.findFirst({ where: { id, billingEntityId } });
       if (!record) throw new NotFoundException('Connection not found in this billing entity.');
-      if (await tx.fawtaraSubmission.count({ where: { joFotaraConnectionId: id } }) ||
-          await tx.invoice.count({ where: { selectedConnectionId: id } })) {
-        throw new ConflictException('This connection is referenced by invoices. Keep it disabled to preserve invoice history.');
-      }
+      // A reserved external submission may still be using credentials. Do not remove its
+      // recovery route until its outcome is known. Completed invoice history is independent.
+      const pending = await tx.fawtaraSubmission.count({
+        where: { joFotaraConnectionId: id, outcome: { in: ['PENDING', 'UNKNOWN'] } },
+      });
+      if (pending) throw new ConflictException('Review pending or uncertain invoice submissions before deleting this connection.');
+      const historicalSubmissions = await tx.fawtaraSubmission.count({ where: { joFotaraConnectionId: id } });
+      const selectedInvoices = await tx.invoice.count({ where: { selectedConnectionId: id } });
       await tx.joFotaraConnection.delete({ where: { id } });
       await this.audit.record({
         actorType: ActorType.USER, actorId: context.actorId, eventKey: 'jofotara.connection_deleted',
         subjectType: 'JoFotaraConnection', subjectId: id, oldState: connectionView(record),
-        newState: { deleted: true }, ipAddress: context.ipAddress,
+        newState: { deleted: true }, metadata: { historicalSubmissions, selectedInvoices }, ipAddress: context.ipAddress,
       }, tx);
       return { id, deleted: true };
     });

@@ -203,7 +203,7 @@ describe('QA2 expanded ADMIN local deletion', () => {
     expect(tx.billingEntity.delete).not.toHaveBeenCalled();
   });
 
-  it('preserves a JoFotara connection referenced by invoice history', async () => {
+  it('preserves a JoFotara connection required for an uncertain external attempt', async () => {
     const tx = {
       $queryRaw: query([]), joFotaraConnection: { findFirst: query({ id: 'j' }), delete: result() },
       fawtaraSubmission: { count: query(1) }, invoice: { count: query(0) },
@@ -212,6 +212,20 @@ describe('QA2 expanded ADMIN local deletion', () => {
     const service = new JoFotaraConnectionsService(prisma as never, {} as never, audit as never);
     await expect(service.remove('issuer', 'j', actor)).rejects.toBeInstanceOf(ConflictException);
     expect(tx.joFotaraConnection.delete).not.toHaveBeenCalled();
+  });
+
+  it('deletes a JoFotara connection while preserving completed submission history and pinned invoice selections', async () => {
+    const tx = {
+      $queryRaw: query([]), joFotaraConnection: { findFirst: query({ id: 'j' }), delete: result() },
+      fawtaraSubmission: { count: jest.fn<() => Promise<number>>().mockResolvedValueOnce(0).mockResolvedValueOnce(2) },
+      invoice: { count: query(3) },
+    };
+    const { audit, prisma } = harness(tx);
+    const service = new JoFotaraConnectionsService(prisma as never, {} as never, audit as never);
+    await expect(service.remove('issuer', 'j', actor)).resolves.toEqual({ id: 'j', deleted: true });
+    expect(tx.joFotaraConnection.delete).toHaveBeenCalledWith({ where: { id: 'j' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'jofotara.connection_deleted',
+      metadata: { historicalSubmissions: 2, selectedInvoices: 3 } }), tx);
   });
 
   it('does not delete an issuer mailbox when doing so would route to the enabled global mailbox', async () => {
