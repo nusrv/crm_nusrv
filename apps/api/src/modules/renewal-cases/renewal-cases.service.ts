@@ -1,4 +1,7 @@
 import { summarizeSmtpEvidence } from '../mail/smtp-evidence-summary';
+import { projectReminderState } from './reminder-state';
+import { mailWorkersPaused } from '../mail/mail-worker-maintenance';
+import { ConfigService } from '@nestjs/config';
 import { proposedRenewalPeriod } from './renewal-period';
 import { lockAcceptedRenewal } from './accepted-renewal-invoice';
 import { isVerifiedOfficialInvoice } from '../invoices/official-invoice-eligibility';
@@ -7,6 +10,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service';
 import type { MutationContext } from '../../common/mutation-context';
@@ -45,7 +49,7 @@ const renewalCaseInclude = {
       renewalOfficialKey: true,
     },
   },
-  emailMessages: { where: { direction: 'INBOUND' as const }, orderBy: { occurredAt: 'desc' as const }, take: 20, select: { id: true, reviewedAt: true, occurredAt: true, threadId: true } },
+  emailMessages: { where: { direction: 'INBOUND' as const }, orderBy: { occurredAt: 'desc' as const }, take: 20, select: { id: true, reviewedAt: true, occurredAt: true, threadId: true, classificationStatus: true } },
   subscription: {
     include: {
       customer: {
@@ -69,10 +73,11 @@ const renewalCaseInclude = {
   // the single most recent outbox message tells us "not sent / queued / delivered / failed"
   // without pulling the full history, which the detail view fetches separately.
   communicationOutbox: {
-    where: { audience: 'CUSTOMER' as const },
-    orderBy: { queuedAt: 'desc' as const },
+    where: { audience: 'CUSTOMER' as const, purpose: 'REMINDER', manualApprovedBy: { not: null } },
+    orderBy: [{ queuedAt: 'desc' as const }, { id: 'desc' as const }],
     take: 1,
-    select: { status: true, queuedAt: true, audience: true, smtpUncertain: true },
+    select: { id: true, status: true, queuedAt: true, audience: true, smtpUncertain: true, smtpRetrySafe: true,
+      attempts: true, lastError: true, emailMessage: { select: { threadId: true } } },
   },
   _count: { select: { communicationOutbox: { where: { audience: 'CUSTOMER' as const } }, emailMessages: { where: { direction: 'INBOUND' as const, reviewedAt: null } } } },
 } as const;
@@ -84,6 +89,7 @@ export class RenewalCasesService {
     private readonly audit: AuditService,
     private readonly clock: ClockService,
     private readonly businessTime: BusinessTimeService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   async list(query: RenewalCaseListQueryDto) {
@@ -143,7 +149,17 @@ export class RenewalCasesService {
       this.prisma.renewalCase.count({ where }),
     ]);
     const summaries = await this.reminderSummaries(data.map(row => row.id));
-    return { data: data.map(row => ({ ...row, unreadReplyCount: row._count.emailMessages, reminderSummary: summaries.get(row.id) ?? { acceptedCount: 0, lastAcceptedAt: null } })), meta: pageMetadata(total, query.page, query.pageSize), asOf: now.toISOString() };
+    return { data: data.map(row => {
+      const summary = summaries.get(row.id);
+      const latest = row.communicationOutbox[0];
+      const acceptedAt = latest && summary?.latestId === latest.id ? summary.latestAcceptedAt : null;
+      const reminderState = projectReminderState(latest, acceptedAt ?? null, row.emailMessages,
+        mailWorkersPaused(this.config?.get<string>('MAIL_WORKERS_PAUSED')));
+      // Detailed error text is retained in communication history, not the list.
+      const communicationOutbox = row.communicationOutbox.map(({ status, queuedAt, audience, smtpUncertain }) => ({ status, queuedAt, audience, smtpUncertain }));
+      return { ...row, communicationOutbox, unreadReplyCount: row._count.emailMessages,
+        reminderSummary: summary ?? { acceptedCount: 0, lastAcceptedAt: null }, reminderState };
+    }), meta: pageMetadata(total, query.page, query.pageSize), asOf: now.toISOString() };
   }
 
   /**
@@ -196,8 +212,8 @@ export class RenewalCasesService {
   }
 
   private async reminderSummaries(caseIds: string[]) {
-    type Summary = { acceptedCount: number; lastAcceptedAt: Date | null; limited: boolean };
-    const result = new Map<string, Summary>(caseIds.map(id => [id, { acceptedCount: 0, lastAcceptedAt: null, limited: false }]));
+    type Summary = { acceptedCount: number; lastAcceptedAt: Date | null; limited: boolean; latestId: string | null; latestAcceptedAt: Date | null };
+    const result = new Map<string, Summary>(caseIds.map(id => [id, { acceptedCount: 0, lastAcceptedAt: null, limited: false, latestId: null, latestAcceptedAt: null }]));
     if (!caseIds.length) return result;
     // Bounded batched reads: avoid a sequential audit lookup for every reminder.
     const rows = await this.prisma.communicationOutbox.findMany({
@@ -205,6 +221,10 @@ export class RenewalCasesService {
       orderBy: [{ queuedAt: 'desc' }, { id: 'desc' }], take: 2001,
       select: { id: true, renewalCaseId: true },
     });
+    for (const row of rows.slice(0, 2000)) {
+      const summary = result.get(row.renewalCaseId);
+      if (summary && !summary.latestId) summary.latestId = row.id;
+    }
     if (rows.length > 2000) for (const summary of result.values()) summary.limited = true;
     for (let offset = 0; offset < Math.min(rows.length, 2000); offset += 50) {
       const batch = rows.slice(offset, Math.min(offset + 50, 2000));
@@ -235,6 +255,7 @@ export class RenewalCasesService {
         const accepted = history.find(event => event.eventKey === 'mail.send.succeeded');
         if (!accepted) continue;
         summary.acceptedCount += 1;
+        if (summary.latestId === row.id) summary.latestAcceptedAt = accepted.createdAt;
         if (!summary.lastAcceptedAt || accepted.createdAt > summary.lastAcceptedAt) summary.lastAcceptedAt = accepted.createdAt;
       }
     }
