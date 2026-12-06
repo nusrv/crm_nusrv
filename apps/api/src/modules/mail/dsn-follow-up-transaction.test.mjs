@@ -19,7 +19,7 @@ function corroborated(p) {
     sourceObjectId: p.sourceObjectId, folder: p.folder, originalMessageId: p.originalMessageId,
     recipient: p.envelopeRecipient, enhancedStatus: p.enhancedStatus };
 }
-function store({ current = snapshot, auditResult, failAt } = {}) {
+function store({ current = snapshot, auditResult, failAt, deleted = 'NONE' } = {}) {
   const calls = []; const tasks = new Map(); const observations = new Map(); const audits = [];
   let tail = Promise.resolve();
   return { calls, tasks, observations, audits, transaction(operation) {
@@ -28,6 +28,7 @@ function store({ current = snapshot, auditResult, failAt } = {}) {
       try { return await operation({
         async lockCurrentBinding(id) { calls.push('binding'); assert.equal(id, account.mailConfigurationId); return current; },
         async corroborateAttempt(c, p) { calls.push('corroborate'); assert.equal(c.sourceObjectId, p.sourceObjectId); return auditResult ?? corroborated(p); },
+        async deletedEvidence() { calls.push('deleted'); return deleted; },
         async lockFollowUp(key) { calls.push('task'); return tasks.get(key) ?? null; },
         async findObservation(key) { calls.push('observation'); return observations.get(key) ?? null; },
         async insertFollowUp(t) { calls.push('insertTask'); const id = 'task-' + (tasks.size + 1); assert.ok(!tasks.has(t.followUpKey)); tasks.set(t.followUpKey, { ...t, id }); return { id }; },
@@ -44,7 +45,7 @@ const run = (s, r = report(), c = snapshot) => commitCorroboratedDsnObservation(
 
 test('binding and recorded attempt precede an atomic task, observation and audit insert', async () => {
   const s = store(); assert.deepEqual(await run(s), { outcome: 'RECORDED', taskCreated: true });
-  assert.deepEqual(s.calls, ['binding', 'corroborate', 'task', 'observation', 'insertTask', 'insertEvidence', 'audit']);
+  assert.deepEqual(s.calls, ['binding', 'corroborate', 'deleted', 'task', 'observation', 'insertTask', 'insertEvidence', 'audit']);
   const task = [...s.tasks.values()][0]; assert.equal(task.status, 'OPEN'); assert.equal(task.revision, 1);
   assert.equal(s.audits[0].subjectId, task.id); assert.equal(s.audits[0].metadata.taskCreated, true);
   assert.ok(!('recipient' in s.audits[0].metadata));
@@ -76,4 +77,12 @@ test('new event adds evidence without reopening resolved task; conflicting event
 test('insert, unexpected insert count or audit failure rolls back new task and observation in the transaction double', async () => {
   for (const failAt of ['insert', 'count', 'audit']) { const s = store({ failAt }); await assert.rejects(run(s));
     assert.equal(s.tasks.size, 0); assert.equal(s.observations.size, 0); assert.equal(s.audits.length, 0); }
+});
+
+test('deleted task identity cannot be recreated by a repeated provider observation', async () => {
+  const s = store({ deleted: 'DELETED' });
+  assert.deepEqual(await run(s), { outcome: 'NO_CHANGE' });
+  assert.equal(s.tasks.size, 0); assert.equal(s.observations.size, 0);
+  const conflict = store({ deleted: 'CONFLICT' });
+  assert.deepEqual(await run(conflict), { outcome: 'REVIEW_ONLY', reason: 'OBSERVATION_CONFLICT' });
 });

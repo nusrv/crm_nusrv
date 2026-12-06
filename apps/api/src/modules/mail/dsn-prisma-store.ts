@@ -2,7 +2,8 @@ import type { PrismaService } from '../../database/prisma.service';
 import type { Prisma } from '../../generated/prisma/client';
 import type { AuditService } from '../../audit/audit.service';
 import type { DsnEvidenceStore, DsnEvidenceTransaction } from './dsn-follow-up-transaction';
-import type { ResolutionStore, ResolutionTransaction } from './dsn-follow-up-resolution';
+import { isAuthorized, type ResolutionActorContext, type ResolutionStore, type ResolutionTransaction } from './dsn-follow-up-resolution';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { planDsnFollowUpFromRecordedAttempt } from './dsn-recorded-attempt';
 import { resolveCurrentProviderBinding } from './mail-provider-binding';
 
@@ -40,6 +41,18 @@ function evidenceTransaction(tx: Prisma.TransactionClient, audit: Auditor): DsnE
       return snapshot;
     },
     corroborateAttempt(candidate, proof) { return planDsnFollowUpFromRecordedAttempt(tx, candidate, proof); },
+    async deletedEvidence(entry) {
+      const markers = await tx.auditEvent.findMany({ where: { OR: [
+        { subjectType: 'DsnFollowUpIdentity', subjectId: entry.followUpKey, eventKey: 'mail.dsn.follow_up.deleted' },
+        { subjectType: 'DsnObservationIdentity', subjectId: entry.observationKey, eventKey: 'mail.dsn.observation.deleted' },
+      ] }, select: { subjectType: true, metadata: true } });
+      // A reused provider event for a different task is still an identity conflict.
+      if (markers.some(marker => marker.subjectType === 'DsnObservationIdentity' &&
+          (!marker.metadata || typeof marker.metadata !== 'object' || Array.isArray(marker.metadata) ||
+          marker.metadata.followUpKey !== entry.followUpKey || marker.metadata.enhancedStatus !== entry.enhancedStatus ||
+          marker.metadata.folder !== entry.folder || marker.metadata.originalMessageId !== entry.originalMessageId))) return 'CONFLICT';
+      return markers.length ? 'DELETED' : 'NONE';
+    },
     async lockFollowUp(followUpKey) {
       await tx.$queryRaw`SELECT id FROM mail_dsn_follow_ups WHERE follow_up_key = ${followUpKey} FOR UPDATE`;
       const row = await tx.mailDsnFollowUp.findUnique({ where: { followUpKey } });
@@ -104,4 +117,48 @@ export function createPrismaDsnEvidenceStore(prisma: Client, audit: Auditor): Ds
 }
 export function createPrismaDsnResolutionStore(prisma: Client, audit: Auditor): ResolutionStore {
   return { transaction: operation => prisma.$transaction(tx => operation(resolutionTransaction(tx, audit)), { isolationLevel: 'ReadCommitted' }) };
+}
+
+/** Local ADMIN deletion only. Lock current actor and mailbox before the report/task;
+ * preserve exact evidence identifiers in the append-only audit ledger, not in live tasks. */
+export async function deleteDsnQueueItem(prisma: Client, audit: Auditor, context: ResolutionActorContext,
+  lane: 'FOLLOW_UP' | 'REVIEW_ONLY', id: string, clock: () => Date) {
+  return prisma.$transaction(async tx => {
+    const actor = await resolutionTransaction(tx, audit).lockCurrentActor(context);
+    if (!isAuthorized(actor, context, clock().getTime())) throw new ForbiddenException('Current ADMIN session required.');
+    const initial = lane === 'FOLLOW_UP'
+      ? await tx.mailDsnFollowUp.findUnique({ where: { id }, select: { mailConfigurationId: true } })
+      : await tx.mailDsnReview.findUnique({ where: { id }, select: { mailConfigurationId: true } });
+    if (!initial) throw new NotFoundException('Queue item not found.');
+    await tx.$queryRaw`SELECT id FROM mail_configurations WHERE id = ${initial.mailConfigurationId} FOR UPDATE`;
+    if (lane === 'FOLLOW_UP') {
+      await tx.$queryRaw`SELECT id FROM mail_dsn_follow_ups WHERE id = ${id} FOR UPDATE`;
+      const task = await tx.mailDsnFollowUp.findUnique({ where: { id }, include: { observations: true } });
+      if (!task || task.mailConfigurationId !== initial.mailConfigurationId) throw new NotFoundException('Queue item not found.');
+      if (!isAuthorized(actor, context, clock().getTime())) throw new ForbiddenException('Current ADMIN session required.');
+      for (const observation of task.observations) {
+        await audit.record({ actorType: 'USER', actorId: context.actorId, eventKey: 'mail.dsn.observation.deleted',
+          subjectType: 'DsnObservationIdentity', subjectId: observation.observationKey,
+          metadata: { followUpKey: task.followUpKey, enhancedStatus: observation.enhancedStatus, folder: observation.folder,
+            originalMessageId: task.originalMessageId }, oldState: observation, newState: { deleted: true } }, tx);
+      }
+      const { observations, ...snapshot } = task;
+      await audit.record({ actorType: 'USER', actorId: context.actorId, eventKey: 'mail.dsn.follow_up.deleted',
+        subjectType: 'DsnFollowUpIdentity', subjectId: task.followUpKey,
+        oldState: snapshot, metadata: { taskId: id, observationsDeleted: observations.length }, newState: { deleted: true } }, tx);
+      await tx.mailDsnObservation.deleteMany({ where: { followUpKey: task.followUpKey, mailConfigurationId: task.mailConfigurationId } });
+      await tx.mailDsnFollowUp.delete({ where: { id } });
+    } else {
+      await tx.$queryRaw`SELECT id FROM mail_dsn_reviews WHERE id = ${id} FOR UPDATE`;
+      const row = await tx.mailDsnReview.findUnique({ where: { id } });
+      if (!row || row.mailConfigurationId !== initial.mailConfigurationId) throw new NotFoundException('Queue item not found.');
+      if (!isAuthorized(actor, context, clock().getTime())) throw new ForbiddenException('Current ADMIN session required.');
+      await audit.record({ actorType: 'USER', actorId: context.actorId, eventKey: 'mail.dsn.review.deleted',
+        subjectType: 'DsnReviewIdentity', subjectId: row.identityKey, oldState: { id, sourceSha256: row.sourceSha256, reason: row.reason,
+          mailConfigurationId: row.mailConfigurationId, folder: row.folder, uid: row.uid.toString(), uidValidity: row.uidValidity.toString() },
+        newState: { deleted: true } }, tx);
+      await tx.mailDsnReview.delete({ where: { id } });
+    }
+    return { id, deleted: true };
+  }, { isolationLevel: 'ReadCommitted' });
 }

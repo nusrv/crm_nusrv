@@ -53,6 +53,26 @@ export default function ActionQueuePage() {
     return () => { active = false; request.current += 1; };
   }, [load]);
 
+  async function removeItem(item: QueueItem) {
+    if (busy || selection) return;
+    const path = lane === 'FOLLOW_UP' || lane === 'REVIEW_ONLY'
+      ? `/mail/action-queue/${lane}/${item.id}`
+      : lane === 'UNCERTAIN_COMMUNICATION' && item.renewalCaseId
+        ? `/renewal-cases/${item.renewalCaseId}/outbox/${item.id}`
+        : lane === 'UNCERTAIN_REPLY' && item.threadId
+          ? `/communication-threads/${item.threadId}/outbox/${item.id}` : null;
+    if (!path) return;
+    setBusy(true);
+    setError('');
+    try {
+      await apiRequest(path, { method: 'DELETE' });
+      setResult(current => current ? { ...current, items: current.items.filter(row => row.id !== item.id) } : current);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete queue item.');
+    } finally { setBusy(false); }
+  }
+
   async function closeTask() {
     if (!selection || !reason.trim() || selection.revision === undefined || busy) return;
     setBusy(true); setError('');
@@ -117,7 +137,8 @@ export default function ActionQueuePage() {
               item.threadId ? <Link href={'/dashboard/communications/' + item.threadId} className="table-link">Open thread</Link> :
               item.renewalCaseId ? <Link href={'/dashboard/renewals?case=' + item.renewalCaseId} className="table-link">Open renewal</Link> : '—'}
                {lane === 'UNCERTAIN_COMMUNICATION' && item.renewalCaseId && <OutboundEvidenceControls path={`/renewal-cases/${item.renewalCaseId}/outbox/${item.id}`} onChanged={() => void load()} />}
-               {lane === 'UNCERTAIN_REPLY' && item.threadId && <OutboundEvidenceControls path={`/communication-threads/${item.threadId}/outbox/${item.id}`} onChanged={() => void load()} />}</td>
+               {lane === 'UNCERTAIN_REPLY' && item.threadId && <OutboundEvidenceControls path={`/communication-threads/${item.threadId}/outbox/${item.id}`} onChanged={() => void load()} />}
+               <button type="button" className="button-small danger" disabled={busy || selection !== null} onClick={() => void removeItem(item)}>Delete</button></td>
           </tr>)}</tbody>
         </table></div>
         {!result ? <p className="muted mt-4">{error ? 'Unable to load results.' : 'Loading…'}</p> : result.items.length === 0 && <p className="muted mt-4">No recorded items in this lane.</p>}

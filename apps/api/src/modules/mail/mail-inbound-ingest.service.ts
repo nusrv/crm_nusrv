@@ -414,6 +414,15 @@ export class MailInboundIngestService {
         if (!current || !current.enabled || !current.inboundSyncEnabled || !sameInboundConnection(current, mailConfiguration) || current.lastSyncUidValidity !== uidValidity || await hasMailboxConflict(tx, current)) {
           throw new Error('Mailbox changed during report capture.');
         }
+        const deleted = await tx.auditEvent.findFirst({ where: { subjectType: 'DsnReviewIdentity',
+          subjectId: identityKey, eventKey: 'mail.dsn.review.deleted' }, select: { oldState: true } });
+        if (deleted) {
+          const snapshot = deleted.oldState;
+          if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot) || snapshot.sourceSha256 !== review.sourceSha256) {
+            throw new Error('Conflicting report source bytes.');
+          }
+          return { status: 'duplicate' as const, humanReview: false };
+        }
         const existing = await tx.mailDsnReview.findUnique({ where: { identityKey } });
         if (existing) {
           if (existing.sourceSha256 !== review.sourceSha256) throw new Error('Conflicting report source bytes.');

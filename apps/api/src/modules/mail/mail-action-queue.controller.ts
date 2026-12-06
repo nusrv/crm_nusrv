@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, HttpCode, NotFoundException, Post, Query, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, HttpCode, NotFoundException, Param, Post, Query, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../database/prisma.service';
@@ -6,7 +6,7 @@ import type { AuthenticatedRequest } from '../../identity/auth-user';
 import { Roles } from '../../identity/roles.decorator';
 import { readVerifiedAccessContext } from '../../identity/verified-access-context';
 import { resolveDsnFollowUp } from './dsn-follow-up-resolution';
-import { createPrismaDsnResolutionStore } from './dsn-prisma-store';
+import { createPrismaDsnResolutionStore, deleteDsnQueueItem } from './dsn-prisma-store';
 
 const PAGE_SIZE = 25;
 
@@ -76,6 +76,17 @@ export class MailActionQueueController {
     const rows = await this.prisma.operatorReplyOutbox.findMany({ ...pagination, where: { smtpUncertain: true },
       select: { id: true, recipient: true, status: true, lastAttemptAt: true, createdAt: true, threadId: true, resendOfId: true } });
     return { enabled: true, items: rows.slice(0, PAGE_SIZE), hasMore: rows.length > PAGE_SIZE };
+  }
+
+  @Delete(':lane/:id')
+  @Header('Cache-Control', 'no-store')
+  async remove(@Req() req: AuthenticatedRequest, @Param('lane') lane: string, @Param('id') id: string) {
+    const context = this.authorize(req);
+    if (!this.enabled()) throw new ServiceUnavailableException('Action queue is not enabled.');
+    if ((lane !== 'FOLLOW_UP' && lane !== 'REVIEW_ONLY') || !/^[A-Za-z0-9_-]{1,36}$/.test(id)) {
+      throw new BadRequestException('Invalid queue item.');
+    }
+    return deleteDsnQueueItem(this.prisma, this.audit, context, lane, id, () => new Date());
   }
 
   @Post('resolve')

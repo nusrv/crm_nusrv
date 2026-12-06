@@ -52,7 +52,7 @@ function cleanReason(value: unknown): string | null {
 function time(value: unknown): number {
   return value instanceof Date ? value.getTime() : NaN;
 }
-function isAuthorized(actor: CurrentResolutionActor | null, context: ResolutionActorContext, now: number): actor is CurrentResolutionActor {
+export function isAuthorized(actor: CurrentResolutionActor | null, context: ResolutionActorContext, now: number): actor is CurrentResolutionActor {
   if (!actor || !Number.isFinite(now) || actor.active !== true || !Array.isArray(actor.roles) ||
       !actor.roles.includes('ADMIN') || actor.actorId !== context.actorId || actor.sessionId !== context.sessionId ||
       actor.sessionUserId !== context.actorId || actor.sessionRevokedAt !== null) return false;

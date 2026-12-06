@@ -16,6 +16,7 @@ describe('P2 operator queue boundary', () => {
     const f = fixture();
     expect(await f.controller.list(f.req, undefined, undefined, undefined)).toEqual({ enabled: false, items: [], hasMore: false });
     await expect(f.controller.resolve(f.req, {})).rejects.toThrow('not enabled');
+    await expect(f.controller.remove(f.req, 'FOLLOW_UP', 'item')).rejects.toThrow('not enabled');
     expect(f.findMany).not.toHaveBeenCalled();
     expect(f.transaction).not.toHaveBeenCalled();
   });
@@ -23,6 +24,7 @@ describe('P2 operator queue boundary', () => {
     const f = fixture('true', ['IT']);
     await expect(f.controller.list(f.req, undefined, undefined, undefined)).rejects.toThrow('ADMIN required');
     await expect(f.controller.list({ user: { id: 'fixture', roles: ['ADMIN'] } } as never, undefined, undefined, undefined)).rejects.toThrow('Invalid session');
+    await expect(f.controller.remove(f.req, 'REVIEW_ONLY', 'item')).rejects.toThrow('ADMIN required');
     expect(f.findMany).not.toHaveBeenCalled();
   });
   it('bounds pagination and distinguishes uncertainty from corroborated follow-up', async () => {

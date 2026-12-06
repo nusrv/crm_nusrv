@@ -26,6 +26,7 @@ export interface AuthenticatedDsnReport {
 export interface DsnEvidenceTransaction {
   lockCurrentBinding(mailConfigurationId: string): Promise<ProviderBindingSnapshot | null>;
   corroborateAttempt(candidate: Candidate, proof: VerifiedDsnProvenance): Promise<Corroboration>;
+  deletedEvidence(entry: DsnLedgerEntry): Promise<'NONE' | 'DELETED' | 'CONFLICT'>;
   lockFollowUp(followUpKey: string): Promise<StoredFollowUp | null>;
   findObservation(observationKey: string): Promise<DsnLedgerEntry | null>;
   insertFollowUp(task: NewFollowUp): Promise<{ id: string }>;
@@ -71,6 +72,9 @@ export async function commitCorroboratedDsnObservation(
     if (corroborated.outcome !== 'PLAN_HUMAN_FOLLOW_UP') return corroborated;
     const entry = prepareDsnLedgerEntry(corroborated, report.provenance, binding.binding);
     if (!entry) return { outcome: 'REVIEW_ONLY', reason: 'INVALID_IDENTITY' };
+    const deleted = await tx.deletedEvidence(entry);
+    if (deleted === 'CONFLICT') return { outcome: 'REVIEW_ONLY', reason: 'OBSERVATION_CONFLICT' };
+    if (deleted === 'DELETED') return { outcome: 'NO_CHANGE' };
     const existingTask = await tx.lockFollowUp(entry.followUpKey);
     const existingObservation = await tx.findObservation(entry.observationKey);
     const decision = decideDsnLedgerWrite(entry, existingObservation, existingTask);
