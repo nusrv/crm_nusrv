@@ -211,9 +211,9 @@ export function InvoiceRenderer({ invoice }: { invoice: InvoiceView }) {
         <div className="nusrv-bank">
           <p>
             {[
-              visible.bankName && details.bankName && `Bank: ${details.bankName}`,
+              visible.bankName && details.bankName && `Bank Name: ${details.bankName}`,
               visible.bankBranch && details.bankBranch && `Branch: ${details.bankBranch}`,
-              visible.swift && details.swift && `SWIFT: ${details.swift}`,
+              visible.swift && details.swift && `Swift Code: ${details.swift}`,
             ]
               .filter(Boolean)
               .join(' / ')}
@@ -223,7 +223,7 @@ export function InvoiceRenderer({ invoice }: { invoice: InvoiceView }) {
             (details[`${currency}Account`] || details[`${currency}Iban`]) ? (
               <p key={currency}>
                 {currency.toUpperCase()}{' '}
-                {details[`${currency}Account`] && `Account: ${details[`${currency}Account`]}`}{' '}
+                {details[`${currency}Account`] && `Account Number: ${details[`${currency}Account`]}`}{' '}
                 {details[`${currency}Iban`] && `IBAN: ${details[`${currency}Iban`]}`}
               </p>
             ) : null,

@@ -95,11 +95,11 @@ function aiProviderLabel(id: string): string {
 }
 
 const EFFECTIVE_STATUS_LABEL: Record<MailChannelStatus['effective'], string> = {
-  READY: 'Configured / enabled (API view)',
-  PAUSED_FOR_MAINTENANCE: 'Paused for deployment maintenance',
+  READY: 'Configured / enabled (delivery not verified)',
+  PAUSED_FOR_MAINTENANCE: 'Paused for maintenance',
   NOT_CONFIGURED: 'Not configured',
   DISABLED: 'Disabled in Settings',
-  BLOCKED_BY_DEPLOYMENT: 'BLOCKED — deployment has no real adapter',
+  BLOCKED_BY_DEPLOYMENT: 'Unavailable in this environment',
 };
 
 function EffectiveStatusCell({ status }: { status: MailChannelStatus }) {
@@ -787,10 +787,10 @@ function IntegrationHealthSection() {
     <section className="panel table-wrap">
       <Notice message={error} />
       <div className="space-y-1 mb-4">
-        <h3 className="font-medium">Independent worker cycle observations</h3>
+        <h3 className="font-medium">Mail activity</h3>
         <p className="text-sm muted">API maintenance: {overview.apiMaintenancePaused === undefined ? 'Unknown' : overview.apiMaintenancePaused ? 'Paused' : 'Not paused'}. A recent cycle is not proof of SMTP acceptance or delivery.</p>
         {overview.workerObservations?.map(item => <p className="text-sm" key={item.channel}>{item.channel === 'REMINDER' ? 'Reminder dispatch' : item.channel === 'OPERATOR_REPLY' ? 'Operator replies' : 'Inbound IMAP'}: {item.state.replaceAll('_', ' ')}{item.observedAt ? ' · ' + new Date(item.observedAt).toLocaleString() : ''}{item.state === 'PAUSED' && overview.apiMaintenancePaused === false ? ' — API/worker maintenance mismatch' : ''}</p>)}
-        {!overview.workerObservations && <p className="muted text-sm">No worker observation available.</p>}
+        {!overview.workerObservations && <p className="muted text-sm">No recent mail activity available.</p>}
       </div>
       <table>
         <thead>

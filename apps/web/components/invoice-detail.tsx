@@ -129,7 +129,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
       setPreflight(result);
       return result;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Preflight failed.');
+      setError(cause instanceof Error ? cause.message : 'Unable to check invoice.');
       return null;
     }
   }

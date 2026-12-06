@@ -593,6 +593,12 @@ tbody tr:last-child td {
 .nusrv-items th:first-child {
   width: 37%;
 }
+/* Company reference proportions, normalized to a 100% table width. */
+.nusrv-paper:not(.personal-invoice-document) .nusrv-items th:nth-child(2) { width: 15%; }
+.nusrv-paper:not(.personal-invoice-document) .nusrv-items th:nth-child(3),
+.nusrv-paper:not(.personal-invoice-document) .nusrv-items th:nth-child(4),
+.nusrv-paper:not(.personal-invoice-document) .nusrv-items th:nth-child(6) { width: 13%; }
+.nusrv-paper:not(.personal-invoice-document) .nusrv-items th:nth-child(5) { width: 9%; }
 .nusrv-items th:last-child,
 .nusrv-items td:last-child {
   text-align: right;
@@ -607,6 +613,10 @@ tbody tr:last-child td {
   border-top: 1px solid #111;
   font-size: 9.7pt;
   break-inside: avoid;
+}
+.nusrv-paper:not(.personal-invoice-document) .nusrv-totals {
+  width: 61mm;
+  max-width: 100%;
 }
 .nusrv-totals div {
   display: flex;
@@ -684,10 +694,6 @@ tbody tr:last-child td {
   margin-top: 22mm;
 }
 
-/* Reserve room for the draft banner without pushing a normal A4 draft footer to page two. */
-.nusrv-paper:has(.invoice-draft-banner) .nusrv-totals {
-  margin-top: 20mm;
-}
 
 .branding-visibility {
   display: grid;
@@ -801,7 +807,6 @@ tbody tr:last-child td {
 .personal-invoice-document .nusrv-items { margin-top: 6mm; }
 .personal-invoice-document .nusrv-items th { border-top: 1px solid #263c43; border-bottom: 1px solid #263c43; }
 .personal-invoice-document .nusrv-items td { border-bottom: 1px solid #ddd; }
-.personal-invoice-document:has(.invoice-draft-banner) .nusrv-totals { margin-top: 10mm; margin-bottom: 12mm; }
 .personal-invoice-document .nusrv-totals div:last-child { border-top: 2px solid #263c43; }
 .personal-invoice-document .nusrv-footer { text-align: left; }
 

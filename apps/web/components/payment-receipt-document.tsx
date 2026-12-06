@@ -55,13 +55,13 @@ export function PaymentReceiptDocument({ receipt }: { receipt: PaymentReceiptVie
   const effective = receipt.effective ?? receipt.revisions[0] ?? null;
   const invoice = receipt.snapshot.invoice;
   const invoiceNumber = receipt.snapshot.invoiceNumber?.trim() || 'Unspecified';
-  const issuer = invoice?.issuerLegalNameSnapshot?.trim() || 'Issuer not available in snapshot';
+  const issuer = invoice?.issuerLegalNameSnapshot?.trim() || 'Issuer details unavailable';
   const buyer = invoice?.customerNameEnSnapshot?.trim() ||
-    invoice?.customerNameArSnapshot?.trim() || 'Customer not available in snapshot';
+    invoice?.customerNameArSnapshot?.trim() || 'Customer details unavailable';
 
   return <>
     {effective?.voided && <p role="alert">This receipt has been voided and cannot be printed as a valid payment receipt.</p>}
-    {!effective && <p role="alert">No effective receipt revision is recorded. Review this legacy record before printing.</p>}
+    {!effective && <p role="alert">Review the receipt before printing: no valid receipt version is available.</p>}
     <div className="payment-receipt-print">
       {(!effective || effective.voided) && (
         <p className="receipt-invalid-banner" role="alert">NOT VALID AS PAYMENT RECEIPT / سند غير صالح</p>

@@ -86,10 +86,9 @@ export function JoFotaraConnections({ entityId }: { entityId: string }) {
   }
   return (
     <section className="panel my-4">
-      <h2>JoFotara device/link connections</h2>
+      <h2>JoFotara connections</h2>
       <p>
-        Each device retains separate credentials and income source. Configured does not mean
-        submission enabled. Saving sends nothing.
+        Each connection has separate credentials and an income source. Saving a connection does not submit an invoice.
       </p>
       <p role="alert">{error}</p>
       {items.map((c) => (
@@ -117,7 +116,7 @@ export function JoFotaraConnections({ entityId }: { entityId: string }) {
           <h3>{editing ? 'Edit connection' : 'New connection'}</h3>
           {(['displayName', 'userLabel', 'incomeSourceSequence'] as const).map((n) => (
             <label key={n}>
-              {n}
+              {{ displayName: 'Connection name', userLabel: 'User label', incomeSourceSequence: 'Income source sequence' }[n]}
               <input name={n} defaultValue={editing?.[n] ?? ''} required={n !== 'userLabel'} />
             </label>
           ))}
