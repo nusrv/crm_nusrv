@@ -33,6 +33,23 @@ export function ServiceTypesManager() {
       setError(cause instanceof Error ? cause.message : 'Load failed.'),
     );
   }, []);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  async function deleteItem(id: string) {
+    if (deleting) return;
+    setDeleting(id);
+    setError('');
+    setMessage('');
+    try {
+      await apiRequest(`/service-types/${id}`, { method: 'DELETE' });
+      await load();
+      setMessage('Service type deleted.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete service type.');
+    } finally {
+      setDeleting(null);
+    }
+  }
+
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -166,6 +183,7 @@ export function ServiceTypesManager() {
                       Edit
                     </button>
                   )}
+                  {can('ADMIN') && <button className="button-small danger" type="button" disabled={deleting !== null} onClick={() => void deleteItem(item.id)}>Delete</button>}
                 </td>
               </tr>
             ))}

@@ -110,6 +110,29 @@ export class ServicePackagesService {
     }
   }
 
+  async remove(id: string, context: MutationContext) {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const record = await tx.servicePackage.findUnique({ where: { id } });
+        if (!record) throw new NotFoundException('Package not found.');
+        // Preserve existing subscription snapshots; fill missing package names before unlinking.
+        await tx.subscription.updateMany({ where: { servicePackageId: id, packageNameSnapshot: null }, data: { packageNameSnapshot: record.name } });
+        const subscriptions = await tx.subscription.updateMany({ where: { servicePackageId: id }, data: { servicePackageId: null } });
+        const terms = await tx.servicePackageTerm.deleteMany({ where: { servicePackageId: id } });
+        await tx.servicePackage.delete({ where: { id } });
+        await this.audit.record({
+          actorType: ActorType.USER, actorId: context.actorId, eventKey: 'service_package.deleted',
+          subjectType: 'ServicePackage', subjectId: id, oldState: record, newState: { deleted: true },
+          metadata: { subscriptionsDetached: subscriptions.count, termsDeleted: terms.count },
+          ipAddress: context.ipAddress,
+        }, tx);
+        return { id, deleted: true };
+      });
+    } catch (error) {
+      throwMappedPrismaError(error);
+    }
+  }
+
   private validateTerms(terms: ReadonlyArray<{ termMonths: number; currency: string }>): void {
     const keys = terms.map((term) => `${term.termMonths}:${term.currency.toUpperCase()}`);
     if (new Set(keys).size !== keys.length) {

@@ -56,6 +56,23 @@ export function ServicePackagesManager() {
     );
   }, []);
 
+  const [deleting, setDeleting] = useState<string | null>(null);
+  async function deleteItem(id: string) {
+    if (deleting) return;
+    setDeleting(id);
+    setError('');
+    setMessage('');
+    try {
+      await apiRequest(`/service-packages/${id}`, { method: 'DELETE' });
+      await load();
+      setMessage('Package deleted.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete package.');
+    } finally {
+      setDeleting(null);
+    }
+  }
+
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -257,6 +274,7 @@ export function ServicePackagesManager() {
                         Edit
                       </button>
                     )}
+                    {can('ADMIN') && <button className="button-small danger" type="button" disabled={deleting !== null} onClick={() => void deleteItem(item.id)}>Delete</button>}
                   </td>
                 </tr>
               ))}
