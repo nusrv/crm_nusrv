@@ -175,6 +175,7 @@ export function SettingsManager() {
 
 function MailSettingsSection({ canManage }: { canManage: boolean }) {
   const [items, setItems] = useState<MailSettingsRow[]>([]);
+  const [billingEntities, setBillingEntities] = useState<Array<{ id: string; name: string; active: boolean }>>([]);
   const [editing, setEditing] = useState<MailSettingsRow | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const saveState = useModalSave();
@@ -211,10 +212,16 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
 
   async function load() {
     setItems(await apiRequest<MailSettingsRow[]>('/settings/mail'));
+    setBillingEntities(await apiRequest<Array<{ id: string; name: string; active: boolean }>>('/billing-entities'));
   }
   useEffect(() => {
     void load().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Load failed.'));
   }, []);
+
+  const availableBillingEntities = billingEntities.filter(entity => entity.active && !items.some(item => item.billingEntityId === entity.id));
+  const scopeLabel = (item: MailSettingsRow) => item.billingEntityId
+    ? billingEntities.find(entity => entity.id === item.billingEntityId)?.name ?? 'Billing Entity (name unavailable)'
+    : 'Global';
 
   function openCreate() {
     setEditing(null);
@@ -354,8 +361,14 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
             )}
             {!editing && scopeType === 'BILLING_ENTITY' && (
               <label className="field">
-                <span>Billing Entity ID</span>
-                <input name="billingEntityId" required />
+                <span>Billing Entity</span>
+                <select name="billingEntityId" defaultValue="" required>
+                  <option value="" disabled>Choose a billing entity</option>
+                  {availableBillingEntities.map(entity => (
+                    <option key={entity.id} value={entity.id}>{entity.name}</option>
+                  ))}
+                </select>
+                {!availableBillingEntities.length && <span className="muted text-sm">No available active billing entities.</span>}
               </label>
             )}
             <label className="field">
@@ -557,7 +570,7 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
             {items.map((item) => (
               <tr key={item.id}>
                 <td>
-                  {item.scope}
+                  {scopeLabel(item)}
                   <br />
                   <span className="muted">{item.mailboxAddress}</span>
                 </td>
