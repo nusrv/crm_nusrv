@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service';
 import type { MutationContext } from '../../common/mutation-context';
 import { throwMappedPrismaError } from '../../common/prisma-errors';
@@ -76,6 +76,32 @@ export class CurrenciesService {
           tx,
         );
         return currency;
+      });
+    } catch (error) {
+      throwMappedPrismaError(error);
+    }
+  }
+
+  async remove(code: string, context: MutationContext) {
+    const normalizedCode = code.trim().toUpperCase();
+    if (normalizedCode === 'JOD') throw new ConflictException('JOD is the base currency and cannot be deleted.');
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const record = await tx.currency.findUnique({ where: { code: normalizedCode } });
+        if (!record) throw new NotFoundException('Currency not found.');
+        if (await tx.subscription.count({ where: { currency: normalizedCode } })) {
+          throw new ConflictException('This currency is used by subscriptions. Preserve their original contract amounts.');
+        }
+        if (await tx.servicePackageTerm.count({ where: { currency: normalizedCode } })) {
+          throw new ConflictException('Remove or replace package prices using this currency first.');
+        }
+        await tx.currency.delete({ where: { code: normalizedCode } });
+        await this.audit.record({
+          actorType: ActorType.USER, actorId: context.actorId, eventKey: 'currency.deleted',
+          subjectType: 'Currency', subjectId: normalizedCode, oldState: record, newState: { deleted: true },
+          ipAddress: context.ipAddress,
+        }, tx);
+        return { code: normalizedCode, deleted: true };
       });
     } catch (error) {
       throwMappedPrismaError(error);

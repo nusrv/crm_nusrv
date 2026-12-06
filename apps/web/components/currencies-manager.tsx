@@ -42,6 +42,23 @@ export function CurrenciesManager() {
     setError(''); setMessage(''); setFormOpen(true);
   }
 
+  const [deleting, setDeleting] = useState<string | null>(null);
+  async function deleteCurrency(code: string) {
+    if (deleting) return;
+    setDeleting(code);
+    setError('');
+    setMessage('');
+    try {
+      await apiRequest(`/currencies/${code}`, { method: 'DELETE' });
+      await load();
+      setMessage('Currency deleted.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete currency.');
+    } finally {
+      setDeleting(null);
+    }
+  }
+
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -178,6 +195,7 @@ export function CurrenciesManager() {
                       Edit
                     </button>
                   )}
+                  {can('ADMIN') && currency.code !== 'JOD' && <button className="button-small danger" type="button" disabled={deleting !== null} onClick={() => void deleteCurrency(currency.code)}>Delete</button>}
                 </td>
               </tr>
             ))}

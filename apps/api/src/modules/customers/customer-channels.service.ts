@@ -206,6 +206,46 @@ export class CustomerChannelsService {
     });
   }
 
+  async removeEmail(customerId: string, emailId: string, context: MutationContext) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
+      const record = await tx.customerEmailAddress.findFirst({ where: { id: emailId, customerId } });
+      if (!record) throw new NotFoundException('Customer email address not found.');
+      await tx.customerEmailAddress.delete({ where: { id: emailId } });
+      // Clear legacy fallback instead of allowing a deleted address to become a recipient again.
+      const primary = await tx.customerEmailAddress.findFirst({
+        where: { customerId, primary: true, active: true }, orderBy: { createdAt: 'asc' },
+      });
+      await tx.customer.updateMany({ where: { id: customerId }, data: { primaryEmail: primary?.email ?? '' } });
+      await tx.customer.updateMany({ where: { id: customerId, secondaryEmail: record.email }, data: { secondaryEmail: null } });
+      await this.audit.record({
+        actorType: ActorType.USER, actorId: context.actorId, eventKey: 'customer.email_address_deleted',
+        subjectType: 'CustomerEmailAddress', subjectId: emailId, oldState: record,
+        newState: { deleted: true }, metadata: { customerId }, ipAddress: context.ipAddress,
+      }, tx);
+      return { id: emailId, deleted: true };
+    });
+  }
+
+  async removePhone(customerId: string, phoneId: string, context: MutationContext) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
+      const record = await tx.customerPhoneNumber.findFirst({ where: { id: phoneId, customerId } });
+      if (!record) throw new NotFoundException('Customer phone number not found.');
+      await tx.customerPhoneNumber.delete({ where: { id: phoneId } });
+      const primary = await tx.customerPhoneNumber.findFirst({
+        where: { customerId, primary: true, active: true }, orderBy: { createdAt: 'asc' },
+      });
+      await tx.customer.updateMany({ where: { id: customerId, phone: record.phoneNumber }, data: { phone: primary?.phoneNumber ?? null } });
+      await this.audit.record({
+        actorType: ActorType.USER, actorId: context.actorId, eventKey: 'customer.phone_number_deleted',
+        subjectType: 'CustomerPhoneNumber', subjectId: phoneId, oldState: record,
+        newState: { deleted: true }, metadata: { customerId }, ipAddress: context.ipAddress,
+      }, tx);
+      return { id: phoneId, deleted: true };
+    });
+  }
+
   // Keeps Customer.primaryEmail (the backward-compatible scalar) synchronized with the
   // authoritative normalized-channel resolution after any email-channel write. Only ever writes
   // the scalar when the resolver finds a real active normalized primary (NORMALIZED_PRIMARY) — if

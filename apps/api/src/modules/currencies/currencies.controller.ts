@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Ip, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Ip, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import type { AuthenticatedRequest } from '../../identity/auth-user';
 import { Roles } from '../../identity/roles.decorator';
 import { CreateCurrencyDto, CurrencyListQueryDto, UpdateCurrencyDto } from './currencies.dto';
@@ -28,5 +28,11 @@ export class CurrenciesController {
     @Ip() ip: string,
   ) {
     return this.currencies.update(code, input, { actorId: request.user.id, ipAddress: ip });
+  }
+
+  @Roles('ADMIN')
+  @Delete(':code')
+  remove(@Param('code') code: string, @Req() request: AuthenticatedRequest, @Ip() ip: string) {
+    return this.currencies.remove(code, { actorId: request.user.id, ipAddress: ip });
   }
 }

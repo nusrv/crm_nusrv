@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiRequest } from '../lib/api';
 import { Modal } from './modal';
+import { useControlPanel } from './app-shell';
 import { useModalSave } from '../lib/use-modal-save';
 import { Notice } from './notice';
 
@@ -43,6 +44,8 @@ export function CustomerChannelsManager({
   customerId: string;
   canManage: boolean;
 }) {
+  const { can } = useControlPanel();
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [channels, setChannels] = useState<Channels>({ emailAddresses: [], phoneNumbers: [] });
   const [editingEmail, setEditingEmail] = useState<EmailAddress | null>(null);
   const [emailFormOpen, setEmailFormOpen] = useState(false);
@@ -60,6 +63,22 @@ export function CustomerChannelsManager({
       setError(cause instanceof Error ? cause.message : 'Unable to load contact methods.'),
     );
   }, [load]);
+
+  async function deleteChannel(kind: 'emails' | 'phones', id: string) {
+    if (deleting) return;
+    setDeleting(id);
+    setError('');
+    setMessage('');
+    try {
+      await apiRequest(`/customers/${customerId}/channels/${kind}/${id}`, { method: 'DELETE' });
+      await load();
+      setMessage(kind === 'emails' ? 'Email address deleted.' : 'Phone number deleted.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete contact method.');
+    } finally {
+      setDeleting(null);
+    }
+  }
 
   async function saveEmail(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -231,6 +250,7 @@ export function CustomerChannelsManager({
                   >
                     {item.active ? 'Deactivate' : 'Reactivate'}
                   </button>
+                  {can('ADMIN') && <button className="button-small danger" type="button" disabled={deleting !== null} onClick={() => void deleteChannel('emails', item.id)}>Delete</button>}
                 </div>
               )}
             </div>
@@ -336,6 +356,7 @@ export function CustomerChannelsManager({
                   >
                     {item.active ? 'Deactivate' : 'Reactivate'}
                   </button>
+                  {can('ADMIN') && <button className="button-small danger" type="button" disabled={deleting !== null} onClick={() => void deleteChannel('phones', item.id)}>Delete</button>}
                 </div>
               )}
             </div>

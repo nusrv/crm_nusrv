@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Ip, Param, Patch, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Ip, Param, Patch, Post, Req } from '@nestjs/common';
 import type { AuthenticatedRequest } from '../../identity/auth-user';
 import { Roles } from '../../identity/roles.decorator';
 import { CustomerChannelsService } from './customer-channels.service';
@@ -74,5 +74,17 @@ export class CustomerChannelsController {
       actorId: request.user.id,
       ipAddress: ip,
     });
+  }
+
+  @Roles('ADMIN')
+  @Delete('emails/:emailId')
+  removeEmail(@Param('customerId') customerId: string, @Param('emailId') emailId: string, @Req() request: AuthenticatedRequest, @Ip() ip: string) {
+    return this.channels.removeEmail(customerId, emailId, { actorId: request.user.id, ipAddress: ip });
+  }
+
+  @Roles('ADMIN')
+  @Delete('phones/:phoneId')
+  removePhone(@Param('customerId') customerId: string, @Param('phoneId') phoneId: string, @Req() request: AuthenticatedRequest, @Ip() ip: string) {
+    return this.channels.removePhone(customerId, phoneId, { actorId: request.user.id, ipAddress: ip });
   }
 }
