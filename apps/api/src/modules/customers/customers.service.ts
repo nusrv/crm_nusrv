@@ -1,3 +1,4 @@
+import { deleteLockedOutboxRows, type LockedOutboxRow } from '../mail/local-outbox-deletion';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service';
 import type { MutationContext } from '../../common/mutation-context';
@@ -373,6 +374,9 @@ export class CustomersService {
 
   async deleteCustomer(id: string, context: MutationContext) {
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM customers WHERE id = ${id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM subscriptions WHERE customer_id = ${id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT r.id FROM renewal_cases r JOIN subscriptions s ON s.id = r.subscription_id WHERE s.customer_id = ${id} FOR UPDATE`;
       const customer = await tx.customer.findUnique({
         where: { id },
         select: { id: true, customerCode: true, nameEn: true, nameAr: true },
@@ -405,7 +409,11 @@ export class CustomersService {
         where: { sourceSubscriptionId: { in: subscriptionIds } }, data: { sourceSubscriptionId: null },
       });
 
-      await tx.communicationOutbox.deleteMany({ where: { renewalCaseId: { in: renewalCaseIds } } });
+      const outbox = await tx.$queryRaw<LockedOutboxRow[]>`
+        SELECT id, status, idempotency_key AS idempotencyKey, resend_of_id AS resendOfId,
+          smtp_uncertain AS smtpUncertain, attempts, email_message_id AS emailMessageId
+        FROM communication_outbox WHERE customer_id = ${id} FOR UPDATE`;
+      await deleteLockedOutboxRows(tx, this.audit, 'CommunicationOutbox', outbox, context.actorId);
       await tx.renewalEvaluationDecision.deleteMany({
         where: { renewalCaseId: { in: renewalCaseIds } },
       });
@@ -420,7 +428,6 @@ export class CustomersService {
       await tx.subscriptionConnection.deleteMany({
         where: { subscriptionId: { in: subscriptionIds } },
       });
-      await tx.communicationOutbox.deleteMany({ where: { customerId: id } });
       await tx.subscription.deleteMany({ where: { customerId: id } });
       await tx.customerContact.deleteMany({ where: { customerId: id } });
       await tx.customerEmailAddress.deleteMany({ where: { customerId: id } });

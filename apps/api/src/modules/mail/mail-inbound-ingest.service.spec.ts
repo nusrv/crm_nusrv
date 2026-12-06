@@ -41,7 +41,7 @@ function fakeReader(overrides: {
  * clause (id + any other supplied fields) against current row state, exactly like MariaDB would,
  * so the cursor-CAS logic under test is genuinely exercised rather than trivially rubber-stamped.
  */
-function fakePrisma(configs: FakeConfigRow[]) {
+function fakePrisma(configs: FakeConfigRow[], deletedIdentity = false) {
   const rows = new Map<string, FakeConfigRow>(configs.map((c) => [c.id, { ...c, scopeKey: 'BILLING_ENTITY:' + c.id, billingEntityId: c.id, imapHost: 'imap.example.test', imapPort: 993, imapSecure: true, imapUsername: c.id + '@example.test', smtpUsername: c.id + '@example.test', fromAddress: c.id + '@example.test', imapCredentialsCiphertext: 'fixture' }]));
   const findMany = jest.fn(() => Promise.resolve([...rows.values()].filter((r) => r.enabled)));
   const updateMany = jest.fn((args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
@@ -61,7 +61,7 @@ function fakePrisma(configs: FakeConfigRow[]) {
   });
   const emailMessageCreate = jest.fn(() => Promise.resolve({ id: 'email-message-1' }));
   const renewalCaseUpdateMany = jest.fn(() => Promise.resolve({ count: 1 }));
-  const tx = { $queryRaw: jest.fn(() => Promise.resolve([])), mailConfiguration: { findUnique: jest.fn((args: { where: { id: string } }) => Promise.resolve(rows.get(args.where.id) ?? null)), findMany: jest.fn(() => Promise.resolve([...rows.values()])) }, emailMessage: { create: emailMessageCreate }, renewalCase: { updateMany: renewalCaseUpdateMany } };
+  const tx = { $queryRaw: jest.fn((strings: TemplateStringsArray) => Promise.resolve(deletedIdentity && strings.join('').includes('ImapMessageIdentity') ? [{ id: 'deletion-marker' }] : [])), mailConfiguration: { findUnique: jest.fn((args: { where: { id: string } }) => Promise.resolve(rows.get(args.where.id) ?? null)), findMany: jest.fn(() => Promise.resolve([...rows.values()])) }, emailMessage: { create: emailMessageCreate }, renewalCase: { updateMany: renewalCaseUpdateMany } };
   const $transaction = jest.fn((cb: (tx: unknown) => unknown) => cb(tx));
   const prisma = { mailConfiguration: { findMany, updateMany, findUniqueOrThrow }, $transaction };
   return { prisma, rows, findMany, updateMany, findUniqueOrThrow, emailMessageCreate, renewalCaseUpdateMany };
@@ -69,11 +69,12 @@ function fakePrisma(configs: FakeConfigRow[]) {
 
 function harness(options: {
   configs: FakeConfigRow[];
+  deletedIdentity?: boolean;
   readers: Record<string, MailboxReader>;
   configValues: Record<string, string>;
   correlate?: jest.Mock<() => Promise<{ threadId: string; customerId: string | null; renewalCaseId: string | null; classificationStatus: string }>>;
 }) {
-  const { prisma, updateMany, findUniqueOrThrow, findMany, renewalCaseUpdateMany } = fakePrisma(options.configs);
+  const { prisma, updateMany, findUniqueOrThrow, findMany, renewalCaseUpdateMany } = fakePrisma(options.configs, options.deletedIdentity);
   const healthRecord = jest.fn((id: string, status: HealthStatus, message: string) => {
     void id;
     void status;
@@ -466,6 +467,24 @@ describe('MailInboundIngestService', () => {
       expect(summary.messagesIngested).toBe(0);
       const config = await prisma.mailConfiguration.findUniqueOrThrow({ where: { id: 'config-1' } });
       expect(config.lastSyncUid).toBe(1n); // cursor still advances past a duplicate.
+    });
+
+    it('skips a locally deleted IMAP identity without correlation or AI enqueue and advances its cursor', async () => {
+      const { reader } = fakeReader({ fetchMessagesSince: jest.fn(() => Promise.resolve({
+        outcome: 'ok' as const, messages: [
+          { uid: 1n, internalDate: new Date(), subject: 'Deleted message', fromAddress: 'a@example.test', toAddresses: [], messageIdHeader: undefined, inReplyToHeader: undefined, referencesHeader: undefined, renewalCaseIdHeader: undefined, text: 'body', html: undefined, parseFailed: false },
+        ],
+      })) });
+      const { service, correlate, enqueueIfEnabled, updateMany } = harness({
+        configs: [established], readers: { 'config-1': reader }, deletedIdentity: true,
+        configValues: { NODE_ENV: 'test' },
+      });
+      const summary = await service.syncAll();
+      expect(summary.duplicatesSkipped).toBe(1);
+      expect(summary.messagesIngested).toBe(0);
+      expect(correlate).not.toHaveBeenCalled();
+      expect(enqueueIfEnabled).not.toHaveBeenCalled();
+      expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ lastSyncUid: 1n }) }));
     });
 
     it('a failed UID (correlation throws) stops the batch and never attempts a cursor CAS for it', async () => {

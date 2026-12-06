@@ -503,6 +503,9 @@ describe('SubscriptionsService.remove', () => {
       customerId: 'customer-id',
     };
     const tx = {
+      $queryRaw: jest.fn<() => Promise<unknown[]>>()
+        .mockResolvedValueOnce([{ id: 'subscription-id' }]).mockResolvedValueOnce([{ id: 'case-1' }])
+        .mockResolvedValueOnce([{ id: 'outbox-id', status: 'DELIVERED', idempotencyKey: 'request-key', resendOfId: null, smtpUncertain: false, attempts: 1, emailMessageId: 'message-id' }]),
       subscription: {
         findUnique: jest.fn(() => Promise.resolve(subscription)),
         delete: jest.fn(() => Promise.resolve(subscription)),
@@ -538,9 +541,8 @@ describe('SubscriptionsService.remove', () => {
       where: { subscriptionId: 'subscription-id' },
       select: { id: true },
     });
-    expect(tx.communicationOutbox.deleteMany).toHaveBeenCalledWith({
-      where: { renewalCaseId: { in: ['case-1', 'case-2'] } },
-    });
+    expect(tx.communicationOutbox.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['outbox-id'] } } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'mail.outbox.identity_deleted' }), tx);
     expect(tx.renewalEvaluationDecision.deleteMany).toHaveBeenCalledWith({
       where: { renewalCaseId: { in: ['case-1', 'case-2'] } },
     });
@@ -557,9 +559,6 @@ describe('SubscriptionsService.remove', () => {
       where: { subscriptionId: 'subscription-id' },
     });
     expect(tx.subscriptionConnection.deleteMany).toHaveBeenCalledWith({
-      where: { subscriptionId: 'subscription-id' },
-    });
-    expect(tx.communicationOutbox.deleteMany).toHaveBeenCalledWith({
       where: { subscriptionId: 'subscription-id' },
     });
     expect(tx.subscription.delete).toHaveBeenCalledWith({ where: { id: 'subscription-id' } });
@@ -582,7 +581,7 @@ describe('SubscriptionsService.remove', () => {
   });
 
   it('throws NotFoundException for a subscription that does not exist', async () => {
-    const tx = { subscription: { findUnique: jest.fn(() => Promise.resolve(null)) } };
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve([])), subscription: { findUnique: jest.fn(() => Promise.resolve(null)) } };
     const prisma = {
       $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
     };

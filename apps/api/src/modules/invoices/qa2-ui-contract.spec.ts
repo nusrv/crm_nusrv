@@ -47,4 +47,11 @@ describe('QA2 operational UI contracts', () => {
     expect(component('renewal-settings-manager.tsx')).not.toContain('BullMQ job');
     expect(component('access-overview.tsx')).toContain("action === 'delete' ? 'DELETE' : 'POST'");
   });
+  it('exposes renewal, message, thread and sending-record deletion controls', () => {
+    expect(component('renewal-cases-manager.tsx')).toContain("method: 'DELETE'");
+    expect(component('renewal-case-detail.tsx')).toContain('Delete sending record');
+    expect(component('communication-thread-detail.tsx')).toContain('Delete message');
+    expect(component('communication-thread-detail.tsx')).toContain('Delete thread');
+    expect(component('communication-thread-detail.tsx')).toContain('Delete sending record');
+  });
 });
