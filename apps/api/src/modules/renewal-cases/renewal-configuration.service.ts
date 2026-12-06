@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service';
 import type { MutationContext } from '../../common/mutation-context';
+import { throwMappedPrismaError } from '../../common/prisma-errors';
 import { PrismaService } from '../../database/prisma.service';
 import type { Prisma } from '../../generated/prisma/client';
 import { ActorType } from '../../generated/prisma/enums';
@@ -18,6 +19,69 @@ export class RenewalConfigurationService {
     private readonly audit: AuditService,
     private readonly renderer: RenewalTemplateRenderer,
   ) {}
+
+  async removeReminderRule(id: string, context: MutationContext) {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const record = await tx.reminderRule.findUnique({ where: { id } });
+        if (!record) throw new NotFoundException('Reminder rule not found.');
+        if (await tx.communicationOutbox.count({ where: { reminderRuleId: id } })) {
+          throw new ConflictException('This rule is linked to recorded messages. Disable it to preserve their history.');
+        }
+        await tx.reminderRule.delete({ where: { id } });
+        await this.audit.record({
+          actorType: ActorType.USER, actorId: context.actorId, eventKey: 'renewal.reminder_rule.deleted',
+          subjectType: 'ReminderRule', subjectId: id, oldState: record, newState: { deleted: true },
+          ipAddress: context.ipAddress,
+        }, tx);
+        return { id, deleted: true };
+      });
+    } catch (error) {
+      throwMappedPrismaError(error);
+    }
+  }
+
+  async removeTemplate(id: string, context: MutationContext) {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const record = await tx.renewalTemplate.findUnique({ where: { id } });
+        if (!record) throw new NotFoundException('Reminder template not found.');
+        if (await tx.reminderRule.count({ where: { templateId: id } })) {
+          throw new ConflictException('Reassign reminder rules that use this template before deleting it.');
+        }
+        await tx.renewalTemplate.delete({ where: { id } });
+        await this.audit.record({
+          actorType: ActorType.USER, actorId: context.actorId, eventKey: 'renewal.template.deleted',
+          subjectType: 'RenewalTemplate', subjectId: id, oldState: record, newState: { deleted: true },
+          ipAddress: context.ipAddress,
+        }, tx);
+        return { id, deleted: true };
+      });
+    } catch (error) {
+      throwMappedPrismaError(error);
+    }
+  }
+
+  async removeNotificationRule(id: string, context: MutationContext) {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const record = await tx.notificationRule.findUnique({ where: { id } });
+        if (!record) throw new NotFoundException('Notification rule not found.');
+        if (await tx.communicationOutbox.count({ where: { notificationRuleId: id } })) {
+          throw new ConflictException('This rule is linked to recorded messages. Disable it to preserve their history.');
+        }
+        await tx.notificationRule.delete({ where: { id } });
+        await this.audit.record({
+          actorType: ActorType.USER, actorId: context.actorId, eventKey: 'renewal.notification_rule.deleted',
+          subjectType: 'NotificationRule', subjectId: id, oldState: record, newState: { deleted: true },
+          ipAddress: context.ipAddress,
+        }, tx);
+        return { id, deleted: true };
+      });
+    } catch (error) {
+      throwMappedPrismaError(error);
+    }
+  }
 
   async getConfiguration() {
     const [templates, reminderRules, notificationRules] = await Promise.all([

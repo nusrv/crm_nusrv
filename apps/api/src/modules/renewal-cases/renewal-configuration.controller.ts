@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Ip, Param, Patch, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Ip, Param, Patch, Req } from '@nestjs/common';
 import type { AuthenticatedRequest } from '../../identity/auth-user';
 import { Roles } from '../../identity/roles.decorator';
 import {
@@ -11,6 +11,24 @@ import { RenewalConfigurationService } from './renewal-configuration.service';
 @Controller('renewal-configuration')
 export class RenewalConfigurationController {
   constructor(private readonly configuration: RenewalConfigurationService) {}
+
+  @Roles('ADMIN')
+  @Delete('reminder-rules/:id')
+  removeReminderRule(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    return this.configuration.removeReminderRule(id, { actorId: req.user.id, ipAddress: ip });
+  }
+
+  @Roles('ADMIN')
+  @Delete('templates/:id')
+  removeTemplate(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    return this.configuration.removeTemplate(id, { actorId: req.user.id, ipAddress: ip });
+  }
+
+  @Roles('ADMIN')
+  @Delete('notification-rules/:id')
+  removeNotificationRule(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    return this.configuration.removeNotificationRule(id, { actorId: req.user.id, ipAddress: ip });
+  }
 
   @Get()
   getConfiguration() {

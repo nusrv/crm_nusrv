@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../lib/api';
+import { useControlPanel } from './app-shell';
 import { Notice } from './notice';
 import { PageHeading } from './page-heading';
 
@@ -41,6 +42,11 @@ interface Configuration {
 }
 
 export function RenewalSettingsManager() {
+  const { can } = useControlPanel();
+  const canManage = can('ADMIN');
+  const lock = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const [configuration, setConfiguration] = useState<Configuration | null>(null);
   const [notice, setNotice] = useState('');
 
@@ -49,23 +55,42 @@ export function RenewalSettingsManager() {
   }, []);
 
   useEffect(() => {
-    void load().catch((error: unknown) =>
-      setNotice(error instanceof Error ? error.message : 'Unable to load renewal configuration.'),
+    void load().catch((cause: unknown) =>
+      setError(cause instanceof Error ? cause.message : 'Unable to load renewal settings.'),
     );
   }, [load]);
 
-  async function patch(path: string, body: Record<string, unknown>, message: string) {
-    await apiRequest(path, { method: 'PATCH', body: JSON.stringify(body) });
-    setNotice(message);
-    await load();
+  async function mutate(operation: () => Promise<unknown>, message: string, refresh = true) {
+    if (!canManage || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await operation();
+      setNotice(message);
+      if (refresh) await load().catch(() => setError('Saved successfully, but the list could not be refreshed.'));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to save renewal settings.');
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
   }
 
-  async function runEngine() {
-    const result = await apiRequest<{ jobId: string }>('/renewal-engine/run', {
+  function patch(path: string, body: Record<string, unknown>, message: string) {
+    return mutate(() => apiRequest(path, { method: 'PATCH', body: JSON.stringify(body) }), message);
+  }
+
+  function remove(kind: 'reminder-rules' | 'templates' | 'notification-rules', id: string) {
+    return mutate(() => apiRequest(`/renewal-configuration/${kind}/${id}`, { method: 'DELETE' }), 'Deleted.');
+  }
+
+  function runEngine() {
+    return mutate(() => apiRequest('/renewal-engine/run', {
       method: 'POST',
       body: JSON.stringify({ reason: 'Manual execution from renewal settings' }),
-    });
-    setNotice(`Renewal evaluation queued as BullMQ job ${result.jobId}.`);
+    }), 'Renewal evaluation requested.', false);
   }
 
   return (
@@ -73,13 +98,14 @@ export function RenewalSettingsManager() {
       <PageHeading
         title="Renewal configuration"
         description="Customer milestones, allowlisted operational templates, configurable internal recipients, and the controlled manual evaluation trigger."
-        actions={
-          <button className="button-primary" onClick={() => void runEngine()} type="button">
-            Queue renewal evaluation
+        actions={canManage && (
+          <button className="button-primary" disabled={busy} onClick={() => void runEngine()} type="button">
+            Evaluate Renewals
           </button>
-        }
+        )}
       />
-      <Notice message={notice} />
+      <Notice message={error} />
+      <Notice message={notice} tone="success" />
       {!configuration ? (
         <p className="text-sm text-[var(--muted)]">Loading renewal configuration…</p>
       ) : (
@@ -136,9 +162,10 @@ export function RenewalSettingsManager() {
                   <label className="mt-3 flex gap-2 text-sm">
                     <input defaultChecked={rule.enabled} name="enabled" type="checkbox" /> Enabled
                   </label>
-                  <button className="button-secondary mt-3" type="submit">
-                    Save rule
-                  </button>
+                  {canManage && <div className="mt-3 flex gap-2">
+                    <button className="button-secondary" disabled={busy} type="submit">Save rule</button>
+                    <button className="button-small danger" disabled={busy} type="button" onClick={() => void remove('reminder-rules', rule.id)}>Delete</button>
+                  </div>}
                 </form>
               ))}
             </div>
@@ -147,8 +174,7 @@ export function RenewalSettingsManager() {
           <section className="panel">
             <h3 className="text-lg font-semibold">Customer templates</h3>
             <p className="mt-1 text-sm text-[var(--muted)]">
-              Only approved renewal placeholders are accepted. No marketing or LLM template behavior
-              is included.
+              Use the supported placeholders for customer and subscription details.
             </p>
             <div className="mt-4 space-y-4">
               {configuration.templates.map((template) => (
@@ -166,7 +192,7 @@ export function RenewalSettingsManager() {
                         bodyTemplate: String(data.get('bodyTemplate')),
                         enabled: data.get('enabled') === 'on',
                       },
-                      `${template.code} template updated.`,
+                      `${template.name} updated.`,
                     );
                   }}
                 >
@@ -196,9 +222,10 @@ export function RenewalSettingsManager() {
                     <input defaultChecked={template.enabled} name="enabled" type="checkbox" />{' '}
                     Enabled
                   </label>
-                  <button className="button-secondary mt-3" type="submit">
-                    Save template
-                  </button>
+                  {canManage && <div className="mt-3 flex gap-2">
+                    <button className="button-secondary" disabled={busy} type="submit">Save template</button>
+                    <button className="button-small danger" disabled={busy} type="button" onClick={() => void remove('templates', template.id)}>Delete</button>
+                  </div>}
                 </form>
               ))}
             </div>
@@ -232,7 +259,7 @@ export function RenewalSettingsManager() {
                   }}
                 >
                   <p className="font-medium">
-                    {rule.name} · {rule.daysBeforeDue === 0 ? 'D0' : `D-${rule.daysBeforeDue}`}
+                    {rule.name} · {rule.daysBeforeDue === 0 ? 'Due date' : `${rule.daysBeforeDue} days before due`}
                   </p>
                   <label className="mt-3 block text-sm">
                     Recipient roles
@@ -254,17 +281,17 @@ export function RenewalSettingsManager() {
                   <label className="mt-3 flex gap-2 text-sm">
                     <input defaultChecked={rule.enabled} name="enabled" type="checkbox" /> Enabled
                   </label>
-                  <label className="mt-2 flex gap-2 text-sm">
-                    <input
-                      defaultChecked={rule.suppressOnWorkflowHold}
-                      name="suppressOnWorkflowHold"
-                      type="checkbox"
-                    />{' '}
-                    Suppress when hold policy stops internal notifications
-                  </label>
-                  <button className="button-secondary mt-3" type="submit">
-                    Save notification rule
-                  </button>
+                  <details className="mt-2 text-sm">
+                    <summary>Advanced</summary>
+                    <label className="mt-2 flex gap-2">
+                      <input defaultChecked={rule.suppressOnWorkflowHold} name="suppressOnWorkflowHold" type="checkbox" />
+                      Pause internal notifications when a workflow hold applies
+                    </label>
+                  </details>
+                  {canManage && <div className="mt-3 flex gap-2">
+                    <button className="button-secondary" disabled={busy} type="submit">Save notification rule</button>
+                    <button className="button-small danger" disabled={busy} type="button" onClick={() => void remove('notification-rules', rule.id)}>Delete</button>
+                  </div>}
                 </form>
               ))}
             </div>
