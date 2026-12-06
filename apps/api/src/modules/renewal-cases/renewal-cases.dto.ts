@@ -99,7 +99,7 @@ export class UpdateReminderRuleDto {
 
   @IsOptional()
   @IsUUID()
-  templateId?: string;
+  templateId?: string | null;
 }
 
 export class UpdateRenewalTemplateDto {

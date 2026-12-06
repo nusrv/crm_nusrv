@@ -75,8 +75,18 @@ async function main(): Promise<void> {
       }
     }
 
+    // An explicit seed rerun is not permission to recreate a deleted renewal setting.
+    const deletedSettings = await tx.auditEvent.findMany({ where: { eventKey: { in: [
+      'renewal.template.deleted', 'renewal.reminder_rule.deleted', 'renewal.notification_rule.deleted',
+    ] } }, select: { eventKey: true, oldState: true } });
+    const deletedCodes = new Set(deletedSettings.flatMap(event => {
+      const state = event.oldState;
+      return state && typeof state === 'object' && !Array.isArray(state) && typeof state.code === 'string'
+        ? [event.eventKey + ':' + state.code] : [];
+    }));
     const templateIds = new Map<string, string>();
     for (const template of renewalTemplateSeeds) {
+      if (deletedCodes.has('renewal.template.deleted:' + template.code)) continue;
       const templateData = {
         code: template.code,
         name: template.name,
@@ -92,7 +102,9 @@ async function main(): Promise<void> {
     }
 
     for (const rule of reminderRuleSeeds) {
+      if (deletedCodes.has('renewal.reminder_rule.deleted:' + rule.code)) continue;
       const templateId = templateIds.get(rule.templateCode);
+      if (!templateId && deletedCodes.has('renewal.template.deleted:' + rule.templateCode)) continue;
       if (!templateId) throw new Error(`Missing renewal template ${rule.templateCode}.`);
       await tx.reminderRule.upsert({
         where: { code: rule.code },
@@ -102,6 +114,7 @@ async function main(): Promise<void> {
     }
 
     for (const rule of notificationRuleSeeds) {
+      if (deletedCodes.has('renewal.notification_rule.deleted:' + rule.code)) continue;
       await tx.notificationRule.upsert({
         where: { code: rule.code },
         update: {},

@@ -241,7 +241,7 @@ export class RenewalEngineService {
 
       const holdPolicy = aggregateEffectiveHolds(renewalCase.holds, asOf);
       const values = this.templateValues(subscription, renewalCase.id);
-      if (customerRule && customerReminderAutomationEnabled()) {
+      if (customerRule?.template && customerReminderAutomationEnabled()) {
         if (holdPolicy.stopCustomerReminders) {
           if (
             await this.recordDecision(
@@ -523,7 +523,7 @@ export class RenewalEngineService {
         if (!present.length) return false;
         if (await isDeletedOutboxRequest(tx, 'CommunicationOutbox', idempotencyKey)) return false;
         // A rule may have been deleted after the evaluator loaded its configuration.
-        if (input.reminderRuleId && !(await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM reminder_rules WHERE id = ${input.reminderRuleId} AND enabled = TRUE FOR UPDATE`).length) return false;
+        if (input.reminderRuleId && !(await tx.$queryRaw<Array<{ id: string }>>`SELECT r.id FROM reminder_rules r JOIN renewal_templates t ON t.id = r.template_id WHERE r.id = ${input.reminderRuleId} AND r.enabled = TRUE AND t.enabled = TRUE FOR UPDATE`).length) return false;
         if (input.notificationRuleId && !(await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM notification_rules WHERE id = ${input.notificationRuleId} AND enabled = TRUE FOR UPDATE`).length) return false;
         await this.audit.record(
           {

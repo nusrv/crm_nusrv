@@ -58,16 +58,31 @@ export class RenewalConfigurationService {
   async removeTemplate(id: string, context: MutationContext) {
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM renewal_templates WHERE id = ${id} FOR UPDATE`;
         const record = await tx.renewalTemplate.findUnique({ where: { id } });
         if (!record) throw new NotFoundException('Reminder template not found.');
-        if (await tx.reminderRule.count({ where: { templateId: id } })) {
-          throw new ConflictException('Reassign reminder rules that use this template before deleting it.');
+        const rules = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM reminder_rules WHERE template_id = ${id} FOR UPDATE`;
+        const ruleIds = rules.map(rule => rule.id);
+        if (ruleIds.length) {
+          const outbox = await tx.$queryRaw<Array<{ status: string }>>`
+            SELECT o.status FROM communication_outbox o JOIN reminder_rules r ON r.id = o.reminder_rule_id
+            WHERE r.template_id = ${id} FOR UPDATE`;
+          if (outbox.some(row => row.status === 'PROCESSING')) {
+            throw new ConflictException('A message is currently being sent. Retry after the send attempt finishes.');
+          }
+          await tx.communicationOutbox.updateMany({
+            where: { reminderRuleId: { in: ruleIds }, status: 'QUEUED', smtpUncertain: false,
+              OR: [{ attempts: 0 }, { smtpRetrySafe: true }] },
+            data: { status: 'CANCELLED', smtpRetrySafe: false, nextAttemptAt: null, lastError: 'Template deleted by administrator.' },
+          });
+          await tx.reminderRule.updateMany({ where: { id: { in: ruleIds }, templateId: id },
+            data: { templateId: null, enabled: false } });
         }
         await tx.renewalTemplate.delete({ where: { id } });
         await this.audit.record({
           actorType: ActorType.USER, actorId: context.actorId, eventKey: 'renewal.template.deleted',
           subjectType: 'RenewalTemplate', subjectId: id, oldState: record, newState: { deleted: true },
-          ipAddress: context.ipAddress,
+          metadata: { disabledRuleIds: ruleIds }, ipAddress: context.ipAddress,
         }, tx);
         return { id, deleted: true };
       });
@@ -124,16 +139,20 @@ export class RenewalConfigurationService {
   }
 
   async updateReminderRule(id: string, input: UpdateReminderRuleDto, context: MutationContext) {
-    const oldState = await this.prisma.reminderRule.findUnique({ where: { id } });
-    if (!oldState) throw new NotFoundException('Reminder Rule not found.');
-    if (input.templateId) {
-      const template = await this.prisma.renewalTemplate.findUnique({
-        where: { id: input.templateId },
-        select: { id: true },
-      });
-      if (!template) throw new BadRequestException('Renewal template does not exist.');
-    }
     return this.prisma.$transaction(async (tx) => {
+      // Serialize with template deletion, including a change of the selected template.
+      if (input.templateId) {
+        await tx.$queryRaw`SELECT id FROM renewal_templates WHERE id = ${input.templateId} FOR UPDATE`;
+        if (!(await tx.renewalTemplate.findUnique({ where: { id: input.templateId }, select: { id: true } }))) {
+          throw new BadRequestException('Renewal template does not exist.');
+        }
+      }
+      await tx.$queryRaw`SELECT id FROM reminder_rules WHERE id = ${id} FOR UPDATE`;
+      const oldState = await tx.reminderRule.findUnique({ where: { id } });
+      if (!oldState) throw new NotFoundException('Reminder Rule not found.');
+      const templateId = input.templateId === undefined ? oldState.templateId : input.templateId;
+      const enabled = input.enabled ?? oldState.enabled;
+      if (enabled && !templateId) throw new BadRequestException('Select a template before enabling this rule.');
       const rule = await tx.reminderRule.update({ where: { id }, data: input });
       await this.audit.record(
         {

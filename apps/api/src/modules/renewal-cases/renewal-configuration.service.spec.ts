@@ -59,12 +59,12 @@ describe('RenewalConfigurationService', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'renewal.reminder_rule.deleted' }), tx);
   });
 
-  it('detaches notification history and cancels safely queued messages, but does not delete a referenced template', async () => {
+  it('detaches notification history and disables rules when their template is deleted', async () => {
     const tx = {
       $queryRaw: jest.fn(() => Promise.resolve([{ id: 'sent', status: 'DELIVERED' }])),
       notificationRule: { findUnique: jest.fn(() => Promise.resolve({ id: 'n' })), delete: jest.fn() },
       renewalTemplate: { findUnique: jest.fn(() => Promise.resolve({ id: 't' })), delete: jest.fn() },
-      reminderRule: { count: jest.fn(() => Promise.resolve(1)) },
+      reminderRule: { updateMany: jest.fn(() => Promise.resolve({ count: 1 })) },
       communicationOutbox: { updateMany: jest.fn(() => Promise.resolve({ count: 1 })) },
     };
     const audit = { record: jest.fn() };
@@ -78,9 +78,10 @@ describe('RenewalConfigurationService', () => {
       where: expect.objectContaining({ notificationRuleId: 'n', status: 'QUEUED', smtpUncertain: false }),
       data: expect.objectContaining({ status: 'CANCELLED' }),
     }));
-    await expect(service.removeTemplate('t', { actorId: 'admin' })).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.removeTemplate('t', { actorId: 'admin' })).resolves.toEqual({ id: 't', deleted: true });
+    expect(tx.reminderRule.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['sent'] }, templateId: 't' }, data: { templateId: null, enabled: false } });
     expect(tx.notificationRule.delete).toHaveBeenCalledWith({ where: { id: 'n' } });
-    expect(tx.renewalTemplate.delete).not.toHaveBeenCalled();
+    expect(tx.renewalTemplate.delete).toHaveBeenCalledWith({ where: { id: 't' } });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'renewal.notification_rule.deleted' }), tx);
   });
 

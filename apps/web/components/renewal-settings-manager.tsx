@@ -21,7 +21,7 @@ interface ReminderRule {
   name: string;
   daysBeforeDue: number;
   enabled: boolean;
-  templateId: string;
+  templateId: string | null;
 }
 
 interface NotificationRule {
@@ -116,7 +116,7 @@ export function RenewalSettingsManager() {
               {configuration.reminderRules.map((rule) => (
                 <form
                   className="rounded-xl border border-[var(--line)] p-4"
-                  key={rule.id}
+                  key={rule.id + ':' + (rule.templateId ?? 'none') + ':' + rule.enabled}
                   onSubmit={(event) => {
                     event.preventDefault();
                     const data = new FormData(event.currentTarget);
@@ -124,7 +124,7 @@ export function RenewalSettingsManager() {
                       `/renewal-configuration/reminder-rules/${rule.id}`,
                       {
                         daysBeforeDue: Number(data.get('daysBeforeDue')),
-                        templateId: String(data.get('templateId')),
+                        templateId: String(data.get('templateId') ?? '') || null,
                         enabled: data.get('enabled') === 'on',
                       },
                       `${rule.name} updated.`,
@@ -132,6 +132,7 @@ export function RenewalSettingsManager() {
                   }}
                 >
                   <p className="font-medium">{rule.name}</p>
+                  {!rule.templateId && <p className="muted text-xs">Select a template before enabling this rule.</p>}
                   <div className="mt-3 grid grid-cols-2 gap-3">
                     <label className="text-sm">
                       Days before due
@@ -148,9 +149,10 @@ export function RenewalSettingsManager() {
                       Template
                       <select
                         className="input mt-1"
-                        defaultValue={rule.templateId}
+                        defaultValue={rule.templateId ?? ''}
                         name="templateId"
                       >
+                        <option value="">No template selected</option>
                         {configuration.templates.map((template) => (
                           <option key={template.id} value={template.id}>
                             {template.name}
