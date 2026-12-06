@@ -69,7 +69,7 @@ function harness(options: {
   const rows = new Map<string, Row>(
     [options.row, ...(options.extraRows ?? [])].map((row) => [row.id, { ...row }]),
   );
-  const thread = options.thread ?? { id: options.row.threadId, customerId: 'customer-1' };
+  const thread = { ...(options.thread ?? { id: options.row.threadId, customerId: 'customer-1' }), mailConfigurationId: options.row.mailConfigurationId, renewalCaseId: options.emailMessage?.renewalCaseId ?? null };
   const mailConfiguration = options.mailConfiguration ?? {
     id: options.row.mailConfigurationId,
     fromAddress: 'no-reply@example.test',
@@ -77,7 +77,7 @@ function harness(options: {
     enabled: true,
     environment: 'SANDBOX',
   };
-  const emailMessage = options.emailMessage ?? {
+  const emailMessage = { ...(options.emailMessage ?? {
     id: options.row.emailMessageId,
     subject: 'Re: Renewal',
     bodyText: 'Body',
@@ -85,7 +85,7 @@ function harness(options: {
     inReplyTo: null,
     references: null,
     renewalCaseId: null,
-  };
+  }), mailConfigurationId: options.row.mailConfigurationId, threadId: thread.id, customerId: thread.customerId, fromAddress: mailConfiguration.fromAddress };
 
   const auditRecord = jest.fn(() => Promise.resolve());
   const healthRecord = jest.fn(() => Promise.resolve());
@@ -129,6 +129,7 @@ function harness(options: {
   const emailMessageUpdate = jest.fn(() => Promise.resolve({}));
   const prisma = {
     operatorReplyOutbox,
+    customer: { findUnique: jest.fn(() => Promise.resolve({ billingEntityId: 'be-1' })) },
     user: { findFirst: jest.fn(() => Promise.resolve({ id: options.row.actorId })) },
     mailConfiguration: { findUnique: jest.fn(() => Promise.resolve(mailConfiguration)) },
     emailMessage: { update: emailMessageUpdate },
@@ -164,7 +165,7 @@ function harness(options: {
     currentTime = value;
   };
   const mailConfigResolver = {
-    resolvePinned: jest.fn<(config: unknown, options?: { checkCutover: boolean }) => { usable: boolean; config?: unknown; reason?: string }>(() =>
+    resolveIssuerPinned: jest.fn<(config: unknown, issuerId: string, options?: { checkCutover: boolean }) => { usable: boolean; config?: unknown; reason?: string }>(() =>
       options.mailConfigUsable === false ? { usable: false, reason: 'PINNED_CONFIGURATION_DISABLED' } : { usable: true, config: mailConfiguration },
     ),
   };
@@ -209,16 +210,16 @@ function baseRow(overrides: Partial<Row> = {}): Row {
 }
 
 describe('OperatorReplyOutboundService (§9/§13/§14/§16)', () => {
-  it('Phase 3.1 §2A/§2B — resolvePinned() is always called with checkCutover:false, so a DB outboundSendCutoverAt can never strand a human reply', async () => {
+  it('Phase 3.1 §2A/§2B — resolveIssuerPinned() is always called with checkCutover:false, so a DB outboundSendCutoverAt can never strand a human reply', async () => {
     const { service, mailConfigResolver } = harness({ row: baseRow() });
     await service.processOne('outbox-1');
-    expect(mailConfigResolver.resolvePinned).toHaveBeenCalledWith(expect.anything(), { checkCutover: false });
+    expect(mailConfigResolver.resolveIssuerPinned).toHaveBeenCalledWith(expect.anything(), 'be-1', { checkCutover: false });
   });
 
   it('§7 Case B — a reply queued long ago is never stranded: it sends normally, unlike Slice B\'s reminder cutover semantics', async () => {
     // Simulates the exact strand scenario a DB-level cutover could otherwise create. Unlike
     // MailOutboundService, this must still process normally — no queuedAt >= cutover filter exists
-    // here at all, and resolvePinned() is invoked with checkCutover:false (asserted above).
+    // here at all, and resolveIssuerPinned() is invoked with checkCutover:false (asserted above).
     const { service, rows } = harness({ row: baseRow({ queuedAt: new Date('2020-01-01T00:00:00.000Z') }) });
     const outcome = await service.processOne('outbox-1');
     expect(outcome).toBe('sent');
@@ -253,7 +254,7 @@ describe('OperatorReplyOutboundService (§9/§13/§14/§16)', () => {
     // The SAME pinned mailbox becomes usable again — no new mailbox, no fallback, just recovery —
     // AND the modest defer-retry time (§2) has now elapsed, matching how the real 15s scheduler
     // would eventually reselect this row.
-    mailConfigResolver.resolvePinned.mockReturnValue({ usable: true, config: mailConfiguration });
+    mailConfigResolver.resolveIssuerPinned.mockReturnValue({ usable: true, config: mailConfiguration });
     setClockNow(new Date(rows.get('outbox-1')!.nextAttemptAt!.getTime() + 1_000));
     const recoveredOutcome = await service.processOne('outbox-1');
 

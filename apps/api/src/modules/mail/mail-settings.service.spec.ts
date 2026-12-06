@@ -48,6 +48,9 @@ function baseRow(overrides: Record<string, unknown> = {}) {
     lastHealthStatus: 'UNKNOWN',
     lastHealthCheckedAt: null,
     lastSyncedAt: null,
+    lastSyncUid: null,
+    lastSyncUidValidity: null,
+    imapFolder: 'INBOX',
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
     ...overrides,
@@ -63,14 +66,21 @@ function harness(options: { existing?: ReturnType<typeof baseRow> } = {}) {
   let updateArgs: Record<string, unknown> | undefined;
   let createArgs: Record<string, unknown> | undefined;
   const tx = {
+    $queryRaw: jest.fn(() => Promise.resolve([])),
+    billingEntity: { findFirst: jest.fn(() => Promise.resolve({ id: 'be-1' })) },
+    communicationThread: { findFirst: jest.fn(() => Promise.resolve(null)) },
+    emailMessage: { findFirst: jest.fn(() => Promise.resolve(null)) },
+    mailEvidenceFolderCheckpoint: { findFirst: jest.fn(() => Promise.resolve(null)) },
+    mailDsnReview: { findFirst: jest.fn(() => Promise.resolve(null)) },
     mailConfiguration: {
+      findMany,
       create: jest.fn((args: { data: Record<string, unknown> }) => {
         createArgs = args.data;
         return Promise.resolve(baseRow({ id: 'new-config', ...args.data }));
       }),
       update: jest.fn((args: { data: Record<string, unknown> }) => {
         updateArgs = args.data;
-        return Promise.resolve(baseRow({ ...options.existing, ...args.data }));
+        return Promise.resolve(baseRow({ ...options.existing, ...Object.fromEntries(Object.entries(args.data).filter(([, v]) => v !== undefined)) }));
       }),
     },
   };
@@ -290,5 +300,12 @@ describe('MailSettingsService — connection tests cause no production mutation'
     expect(smtpTransport.verify).toHaveBeenCalledTimes(1);
     expect((smtpTransport as unknown as { send?: unknown }).send).toBeUndefined();
     expect(mailHealth.record).toHaveBeenCalledWith('config-1', 'HEALTHY', expect.any(String));
+  });
+});
+
+ describe('historical mailbox identity', () => {
+  it('rejects changing an address after IMAP baseline', async () => {
+    const { service } = harness({ existing: baseRow({ lastSyncUid: 5n, lastSyncUidValidity: 1n }) });
+    await expect(service.update('config-1', { fromAddress: 'other@example.test' }, { actorId: 'admin-1' })).rejects.toThrow(/history or a cursor baseline/i);
   });
 });

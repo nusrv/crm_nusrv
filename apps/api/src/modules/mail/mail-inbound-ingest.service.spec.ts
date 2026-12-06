@@ -9,6 +9,8 @@ interface FakeConfigRow {
   id: string;
   environment: IntegrationEnvironment;
   enabled: boolean;
+  inboundSyncEnabled: boolean;
+  outboundSendEnabled: boolean;
   imapFolder: string;
   lastSyncUidValidity: bigint | null;
   lastSyncUid: bigint | null;
@@ -40,7 +42,7 @@ function fakeReader(overrides: {
  * so the cursor-CAS logic under test is genuinely exercised rather than trivially rubber-stamped.
  */
 function fakePrisma(configs: FakeConfigRow[]) {
-  const rows = new Map(configs.map((c) => [c.id, { ...c }]));
+  const rows = new Map<string, FakeConfigRow>(configs.map((c) => [c.id, { ...c, scopeKey: 'BILLING_ENTITY:' + c.id, billingEntityId: c.id, imapHost: 'imap.example.test', imapPort: 993, imapSecure: true, imapUsername: c.id + '@example.test', smtpUsername: c.id + '@example.test', fromAddress: c.id + '@example.test', imapCredentialsCiphertext: 'fixture' }]));
   const findMany = jest.fn(() => Promise.resolve([...rows.values()].filter((r) => r.enabled)));
   const updateMany = jest.fn((args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
     const row = rows.get(args.where.id as string);
@@ -59,7 +61,7 @@ function fakePrisma(configs: FakeConfigRow[]) {
   });
   const emailMessageCreate = jest.fn(() => Promise.resolve({ id: 'email-message-1' }));
   const renewalCaseUpdateMany = jest.fn(() => Promise.resolve({ count: 1 }));
-  const tx = { emailMessage: { create: emailMessageCreate }, renewalCase: { updateMany: renewalCaseUpdateMany } };
+  const tx = { $queryRaw: jest.fn(() => Promise.resolve([])), mailConfiguration: { findUnique: jest.fn((args: { where: { id: string } }) => Promise.resolve(rows.get(args.where.id) ?? null)), findMany: jest.fn(() => Promise.resolve([...rows.values()])) }, emailMessage: { create: emailMessageCreate }, renewalCase: { updateMany: renewalCaseUpdateMany } };
   const $transaction = jest.fn((cb: (tx: unknown) => unknown) => cb(tx));
   const prisma = { mailConfiguration: { findMany, updateMany, findUniqueOrThrow }, $transaction };
   return { prisma, rows, findMany, updateMany, findUniqueOrThrow, emailMessageCreate, renewalCaseUpdateMany };
@@ -124,6 +126,8 @@ const uninitialized: FakeConfigRow = {
   id: 'config-1',
   environment: IntegrationEnvironment.SANDBOX,
   enabled: true,
+  inboundSyncEnabled: true,
+  outboundSendEnabled: false,
   imapFolder: 'INBOX',
   lastSyncUidValidity: null,
   lastSyncUid: null,

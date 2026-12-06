@@ -201,3 +201,18 @@ describe('MailConfigurationResolverService', () => {
     });
   });
 });
+
+describe('R6 strict issuer mailbox resolution', () => {
+  it('does not query GLOBAL when the issuer lacks a configuration', async () => {
+    const findFirst = jest.fn(() => Promise.resolve(null));
+    const service = new MailConfigurationResolverService({ mailConfiguration: { findFirst } } as never, { get: () => 'test' } as never, fakeClock());
+    expect(await service.resolveForOutbound('be-1', { checkCutover: true, requireIssuerMailbox: true })).toEqual({ usable: false, reason: 'ISSUER_MAILBOX_REQUIRED' });
+    expect(findFirst).toHaveBeenCalledTimes(1);
+  });
+  it('rejects a pinned GLOBAL or another issuer before dispatch', async () => {
+    const service = new MailConfigurationResolverService({} as never, { get: () => 'test' } as never, fakeClock());
+    for (const billingEntityId of [null, 'be-2']) {
+      expect(await service.resolveIssuerPinned(makeConfig({ billingEntityId }) as never, 'be-1')).toEqual({ usable: false, reason: 'PINNED_CONFIGURATION_ISSUER_MISMATCH' });
+    }
+  });
+});

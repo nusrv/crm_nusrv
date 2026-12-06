@@ -101,6 +101,7 @@ function harness(overrides: {
   );
 
   const prisma = {
+    customer: { findUnique: jest.fn(() => Promise.resolve({ billingEntityId: 'be-1' })) },
     communicationThread: { findUnique: communicationThreadFindUnique, update: communicationThreadUpdate },
     emailMessage: { findMany: emailMessageFindMany, create: emailMessageCreate },
     operatorReplyOutbox: { findUnique: operatorReplyOutboxFindUnique, create: outboxCreate },
@@ -110,7 +111,7 @@ function harness(overrides: {
   const audit = { record: auditRecord };
   const clock = { now: () => new Date('2026-01-01T00:00:00.000Z') };
   const mailConfigResolver = {
-    resolvePinned: jest.fn(() =>
+    resolveIssuerPinned: jest.fn(() =>
       overrides.mailConfigUsable === false
         ? { usable: false, reason: 'PINNED_CONFIGURATION_DISABLED' }
         : { usable: true, config: thread?.mailConfiguration },
@@ -156,9 +157,9 @@ describe('OperatorReplyService (§8-§11/§15/§16)', () => {
       idempotencyKey: 'manual-no-automatic-cutover',
       bodyText: 'Human-authorized reply',
     });
-    expect(mailConfigResolver.resolvePinned).toHaveBeenCalledWith(
+    expect(mailConfigResolver.resolveIssuerPinned).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'mc-1' }),
-      { checkCutover: false },
+      'be-1', { checkCutover: false },
     );
     expect(outboxCreate).toHaveBeenCalledTimes(1);
   });

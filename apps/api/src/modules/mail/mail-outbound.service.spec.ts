@@ -12,7 +12,7 @@ const mailConfigurationA = {
   fromName: 'Renewals',
   enabled: true,
   environment: 'SANDBOX',
-  billingEntityId: null,
+  billingEntityId: 'be-1',
   outboundSendCutoverAt: new Date(NOW.getTime() - 120_000),
 };
 
@@ -27,7 +27,7 @@ const mailConfigurationB = {
 };
 
 function baseRow(overrides: Record<string, unknown> = {}) {
-  return {
+  const row = {
     id: 'outbox-1',
     customerId: 'customer-1',
     subscriptionId: 'sub-1',
@@ -62,9 +62,13 @@ function baseRow(overrides: Record<string, unknown> = {}) {
     notificationRule: null as { id: string; suppressOnWorkflowHold: boolean } | null,
     ...overrides,
   };
+  return { ...row, subscription: { customerId: row.customerId, ...row.subscription }, renewalCase: { subscriptionId: row.subscriptionId, ...row.renewalCase } };
 }
 
 type Row = ReturnType<typeof baseRow>;
+function existingMessage(row: Row) {
+  return { id: row.emailMessageId, externalMessageId: row.messageIdHeader, mailConfigurationId: 'config-A', customerId: row.customerId, renewalCaseId: row.renewalCaseId, fromAddress: mailConfigurationA.fromAddress, toAddressesJson: [row.recipient] };
+}
 function matches(row: Row, where: Record<string, unknown>): boolean {
   const item = row as unknown as Record<string, unknown>;
   return Object.entries(where).every(([key, value]) => {
@@ -213,7 +217,7 @@ function buildHarness(options: HarnessOptions = {}) {
 
   const emailMessageFindUniqueOrThrow = jest.fn((args: unknown) => {
     void args;
-    return Promise.resolve({ id: row.emailMessageId, externalMessageId: row.messageIdHeader });
+    return Promise.resolve(existingMessage(row));
   });
 
   const communicationThreadFindUnique = jest.fn((args: unknown) => {
@@ -242,8 +246,8 @@ function buildHarness(options: HarnessOptions = {}) {
 
   const prisma = {
     user: { findFirst: jest.fn(() => Promise.resolve(options.actorActive === false ? null : { id: 'admin-1' })) },
-    customerContact: { findFirst: jest.fn(() => Promise.resolve(options.contactRegistered === false ? null : { id: 'contact-1' })) },
-    customerEmailAddress: { findFirst: jest.fn(() => Promise.resolve(null)) },
+    customerContact: { findFirst: jest.fn(() => Promise.resolve(options.contactRegistered === false ? null : { id: 'contact-1' })), findMany: jest.fn(() => Promise.resolve(options.contactRegistered === false ? [] : [{ id: 'contact-1', email: row.recipient, name: 'Contact', role: 'BILLING' }])) },
+    customerEmailAddress: { findFirst: jest.fn(() => Promise.resolve(null)), findMany: jest.fn(() => Promise.resolve([])) },
     communicationOutbox: {
       updateMany: communicationOutboxUpdateMany,
       findUniqueOrThrow: communicationOutboxFindUniqueOrThrow,
@@ -286,7 +290,7 @@ function buildHarness(options: HarnessOptions = {}) {
       void billingEntityId;
       return Promise.resolve(options.configResolution ?? { usable: true, config: mailConfigurationA });
     }),
-    resolvePinned: jest.fn((pinned: unknown) => {
+    resolveIssuerPinned: jest.fn((pinned: unknown) => {
       void pinned;
       return Promise.resolve(options.pinnedConfigResolution ?? { usable: true, config: mailConfigurationA });
     }),
@@ -294,8 +298,7 @@ function buildHarness(options: HarnessOptions = {}) {
   const threadResolution = {
     resolveOrCreate: jest.fn((tx: unknown, params: unknown) => {
       void tx;
-      void params;
-      return Promise.resolve({ id: 'thread-1' });
+      return Promise.resolve({ id: 'thread-1', ...(params as { customerId: string; mailConfigurationId: string }) });
     }),
   };
   const health = {
@@ -528,7 +531,7 @@ describe('MailOutboundService.processOne — lease ownership CAS (defense in dep
     const row = baseRow({ emailMessageId: 'email-existing', messageIdHeader: '<existing@example.test>' });
     const { service, prisma, transport } = buildHarness({ row, reclaimAfterGuardedCalls: 0 });
     prisma.emailMessage.findUniqueOrThrow.mockImplementation(() =>
-      Promise.resolve({ id: 'email-existing', externalMessageId: '<existing@example.test>' }),
+      Promise.resolve({ ...existingMessage(row), id: 'email-existing', externalMessageId: '<existing@example.test>' }),
     );
 
     const outcome = await service.processOne('outbox-1');
@@ -546,7 +549,7 @@ describe('MailOutboundService.processOne — lease ownership CAS (defense in dep
       reclaimAfterGuardedCalls: 1,
     });
     prisma.emailMessage.findUniqueOrThrow.mockImplementation(() =>
-      Promise.resolve({ id: 'email-existing', externalMessageId: '<existing@example.test>' }),
+      Promise.resolve({ ...existingMessage(row), id: 'email-existing', externalMessageId: '<existing@example.test>' }),
     );
 
     const outcome = await service.processOne('outbox-1');
@@ -570,7 +573,7 @@ describe('MailOutboundService.processOne — lease ownership CAS (defense in dep
       reclaimAfterGuardedCalls: 1,
     });
     prisma.emailMessage.findUniqueOrThrow.mockImplementation(() =>
-      Promise.resolve({ id: 'email-existing', externalMessageId: '<existing@example.test>' }),
+      Promise.resolve({ ...existingMessage(row), id: 'email-existing', externalMessageId: '<existing@example.test>' }),
     );
     transport.send.mockImplementation(() => Promise.reject(new Error('Connection refused')));
 
@@ -645,7 +648,7 @@ describe('MailOutboundService.processOne — EmailMessage/Message-ID materializa
     const row = baseRow({ emailMessageId: 'email-existing', messageIdHeader: '<existing@example.test>' });
     const { service, prisma, threadResolution, transport } = buildHarness({ row });
     prisma.emailMessage.findUniqueOrThrow.mockImplementation(() =>
-      Promise.resolve({ id: 'email-existing', externalMessageId: '<existing@example.test>' }),
+      Promise.resolve({ ...existingMessage(row), id: 'email-existing', externalMessageId: '<existing@example.test>' }),
     );
 
     const outcome = await service.processOne('outbox-1');
@@ -663,7 +666,7 @@ describe('MailOutboundService.processOne — EmailMessage/Message-ID materializa
     const row = baseRow({ emailMessageId: 'email-existing', messageIdHeader: '<a@example.test>' });
     const { service, prisma } = buildHarness({ row });
     prisma.emailMessage.findUniqueOrThrow.mockImplementation(() =>
-      Promise.resolve({ id: 'email-existing', externalMessageId: '<b@example.test>' }),
+      Promise.resolve({ ...existingMessage(row), id: 'email-existing', externalMessageId: '<b@example.test>' }),
     );
 
     await expect(service.processOne('outbox-1')).rejects.toThrow(/data-integrity/);
@@ -677,8 +680,8 @@ describe('MailOutboundService.processOne — MailConfiguration/thread pinning', 
     const outcome = await service.processOne('outbox-1');
 
     expect(outcome).toBe('sent');
-    expect(mailConfigResolver.resolveForOutbound).toHaveBeenCalledWith('be-1');
-    expect(mailConfigResolver.resolvePinned).not.toHaveBeenCalled();
+    expect(mailConfigResolver.resolveForOutbound).toHaveBeenCalledWith('be-1', { checkCutover: true, requireIssuerMailbox: true });
+    expect(mailConfigResolver.resolveIssuerPinned).not.toHaveBeenCalled();
     expect(transport.send).toHaveBeenCalledWith(expect.anything(), mailConfigurationA);
   });
 
@@ -690,14 +693,14 @@ describe('MailOutboundService.processOne — MailConfiguration/thread pinning', 
       pinnedConfigResolution: { usable: true, config: mailConfigurationA },
     });
     prisma.emailMessage.findUniqueOrThrow.mockImplementation(() =>
-      Promise.resolve({ id: 'email-existing', externalMessageId: '<existing@example.test>' }),
+      Promise.resolve({ ...existingMessage(row), id: 'email-existing', externalMessageId: '<existing@example.test>' }),
     );
 
     const outcome = await service.processOne('outbox-1');
 
     expect(outcome).toBe('sent');
     expect(mailConfigResolver.resolveForOutbound).not.toHaveBeenCalled();
-    expect(mailConfigResolver.resolvePinned).toHaveBeenCalled();
+    expect(mailConfigResolver.resolveIssuerPinned).toHaveBeenCalled();
     expect(transport.send).toHaveBeenCalledWith(
       expect.objectContaining({ fromAddress: mailConfigurationA.fromAddress }),
       mailConfigurationA,
@@ -758,7 +761,7 @@ describe('MailOutboundService.processOne — success/failure recording', () => {
     const row = baseRow({ attempts: 1, smtpRetrySafe: true, emailMessageId: 'email-existing', messageIdHeader: '<existing@example.test>' });
     const { service, prisma, health, audit, transport } = buildHarness({ row });
     prisma.emailMessage.findUniqueOrThrow.mockImplementation(() =>
-      Promise.resolve({ id: 'email-existing', externalMessageId: '<existing@example.test>' }),
+      Promise.resolve({ ...existingMessage(row), id: 'email-existing', externalMessageId: '<existing@example.test>' }),
     );
     transport.send.mockImplementation(() =>
       Promise.reject(new SmtpNotStartedError('Transport initialization timed out')),
@@ -781,7 +784,7 @@ describe('MailOutboundService.processOne — success/failure recording', () => {
     const row = baseRow({ attempts: 4, smtpRetrySafe: true, emailMessageId: 'email-existing', messageIdHeader: '<existing@example.test>' });
     const { service, prisma, health, audit, transport } = buildHarness({ row });
     prisma.emailMessage.findUniqueOrThrow.mockImplementation(() =>
-      Promise.resolve({ id: 'email-existing', externalMessageId: '<existing@example.test>' }),
+      Promise.resolve({ ...existingMessage(row), id: 'email-existing', externalMessageId: '<existing@example.test>' }),
     );
     transport.send.mockImplementation(() =>
       Promise.reject(new SmtpNotStartedError('Transport initialization failed')),
@@ -950,7 +953,7 @@ describe('MailOutboundService.processBatch', () => {
       reclaimAfterGuardedCalls: 0,
     });
     prisma.emailMessage.findUniqueOrThrow.mockImplementation(() =>
-      Promise.resolve({ id: 'email-existing', externalMessageId: '<existing@example.test>' }),
+      Promise.resolve({ ...existingMessage(row), id: 'email-existing', externalMessageId: '<existing@example.test>' }),
     );
 
     const summary = await service.processBatch();
@@ -963,7 +966,7 @@ describe('MailOutboundService.processBatch', () => {
     const row = baseRow({ emailMessageId: 'email-existing', messageIdHeader: '<existing@example.test>' });
     const { service, prisma } = buildHarness({ row, reclaimAfterGuardedCalls: 1 });
     prisma.emailMessage.findUniqueOrThrow.mockImplementation(() =>
-      Promise.resolve({ id: 'email-existing', externalMessageId: '<existing@example.test>' }),
+      Promise.resolve({ ...existingMessage(row), id: 'email-existing', externalMessageId: '<existing@example.test>' }),
     );
 
     const summary = await service.processBatch();
