@@ -37,7 +37,7 @@ interface ThreadDetail {
   status: 'OPEN' | 'HUMAN_REVIEW' | 'RESOLVED';
   lastMessageAt: string;
   customer: { id: string; customerCode: string; nameEn: string | null; nameAr: string | null; primaryEmail: string; status: string } | null;
-  mailConfiguration: { id: string; label: string; environment: string; enabled: boolean };
+  mailConfiguration: { id: string; label: string; environment: string; enabled: boolean; deleted?: boolean };
   renewalCase: { id: string; status: string; dueDate: string; subscription: { id: string; subscriptionCode: string; name: string } } | null;
   messages: ThreadMessage[];
 }
@@ -228,7 +228,7 @@ export function CommunicationThreadDetail() {
             )}
           </p>
           <p>
-            <span className="muted">Mailbox:</span> {thread.mailConfiguration.label} ({thread.mailConfiguration.environment})
+            <span className="muted">Mailbox:</span> {thread.mailConfiguration.label} ({thread.mailConfiguration.environment}){thread.mailConfiguration.deleted && ' — removed; historical conversation only'}
           </p>
           <p>
             <span className="muted">Renewal case:</span>{' '}
@@ -273,7 +273,7 @@ export function CommunicationThreadDetail() {
               <textarea onChange={(event) => setReplyBody(event.target.value)} rows={6} value={replyBody} />
             </label>
             <div className="field-wide flex gap-3">
-              <button className="button-primary" disabled={deleting || sending || !replyBody.trim()} type="submit">
+              <button className="button-primary" disabled={deleting || sending || thread.mailConfiguration.deleted || !replyBody.trim()} type="submit">
                 {sending ? 'Sending…' : 'Send reply'}
               </button>
             </div>

@@ -55,7 +55,7 @@ export async function commitSentObservationPreview(
         actual.folderName !== checkpoint.folderName ||
         actual.folderIdentityKey !== checkpoint.folderIdentityKey ||
         actual.mailConfigurationId !== checkpoint.mailConfigurationId ||
-        !actual.mailConfiguration.enabled ||
+        !actual.mailConfiguration?.enabled ||
         (generation !== 'legacy' && (!actual.mailConfiguration.inboundSyncEnabled || !actual.mailConfiguration.imapSecure)) ||
         actual.sourceKind !== 'SENT' || !actual.syncEnabled || actual.capability !== 'AVAILABLE') {
       throw new ConflictException('Sent evidence checkpoint changed or is no longer authorized.');

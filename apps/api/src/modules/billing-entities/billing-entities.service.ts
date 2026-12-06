@@ -165,6 +165,7 @@ export class BillingEntitiesService {
         const customers = await tx.customer.updateMany({ where: { billingEntityLiveId: id }, data: { billingEntityLiveId: null, billingEntityNameSnapshot: record.name } });
         const invoices = await tx.invoice.updateMany({ where: { billingEntityLiveId: id }, data: { billingEntityLiveId: null, revision: { increment: 1 } } });
         await tx.invoiceBrandingProfile.deleteMany({ where: { billingEntityId: id } });
+        await tx.invoiceBrandingAsset.updateMany({ where: { billingEntityLiveId: id }, data: { billingEntityLiveId: null } });
         // Immutable assets keep their original issuer ID and remain available to invoice/receipt snapshots.
         // Do not erase branding bytes referenced by historical receipt revisions.
         await tx.invoiceSequence.deleteMany({ where: { billingEntityId: id } });

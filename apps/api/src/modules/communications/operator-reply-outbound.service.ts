@@ -23,6 +23,7 @@ import { DEFER_RETRY_DELAY_MS, SMTP_RETRY_BACKOFF_MS } from './operator-reply-ti
  * updateMany()'s transaction to abort/roll back when the ownership CAS predicate no longer
  * matches, and caught immediately by the method that threw it. */
 class OwnershipLostError extends Error {}
+class MailboxUnavailableBeforeAttemptError extends Error {}
 
 const outboxContextInclude = {
   thread: true,
@@ -188,6 +189,7 @@ export class OperatorReplyOutboundService {
       );
     } catch (error) {
       if (error instanceof OwnershipLostError) return 'conflict';
+      if (error instanceof MailboxUnavailableBeforeAttemptError) return this.resolveNonEligible(outboxId, { kind: 'cancel', reason: 'mailbox_removed_or_disabled_before_attempt' }, leaseToken);
       throw error;
     }
   }
@@ -382,6 +384,8 @@ export class OperatorReplyOutboundService {
   ): Promise<string | null> {
     const attemptId = randomUUID();
     return this.prisma.$transaction(async (tx) => {
+      const mailbox = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM mail_configurations WHERE id = ${evidence.mailConfigurationId} AND enabled = TRUE AND outbound_send_enabled = TRUE FOR UPDATE`;
+      if (!mailbox.length) throw new MailboxUnavailableBeforeAttemptError();
       // Pair the original reply row lock with its acceptance evidence check. A late
       // original acceptance committed BEFORE this attempt cannot be overlooked;
       // a genuinely later acceptance remains the warned duplicate-delivery risk.

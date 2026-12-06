@@ -563,6 +563,8 @@ export class MailOutboundService {
       // subscription/customer edits before recording the attempt, without holding locks
       // across the external SMTP operation. Changes after this boundary are in-flight.
       if (!(await this.lockCurrentDispatchCycle(tx, row))) throw new PreAttemptEligibilityChangedError(row, 'subscription_or_issuer_changed_before_attempt');
+      const mailbox = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM mail_configurations WHERE id = ${evidence.mailConfigurationId} AND enabled = TRUE AND outbound_send_enabled = TRUE FOR UPDATE`;
+      if (!mailbox.length) throw new PreAttemptEligibilityChangedError(row, 'mailbox_removed_or_disabled_before_attempt');
       // Serialize a manually authorized resend with any late SMTP acceptance for the
       // ORIGINAL message. recordSuccess() updates that original outbox and writes its
       // acceptance evidence in one transaction; locking its row here makes evidence
@@ -622,7 +624,7 @@ export class MailOutboundService {
     const current = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id
       WHERE s.id = ${row.subscriptionId} AND c.id = ${row.customerId}
-      AND c.billing_entity_id = ${row.customer.billingEntityId}
+      AND c.billing_entity_id = ${row.customer.billingEntityId} AND c.billing_entity_live_id = c.billing_entity_id
       AND s.renewal_date = ${row.renewalCase.dueDate}
       AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' FOR UPDATE`;
     return current.length > 0;

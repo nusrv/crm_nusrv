@@ -191,7 +191,7 @@ describe('QA2 expanded ADMIN local deletion', () => {
       legacyImportBatch: { updateMany: result(1) },
       customerCodeSequence: { findUnique: query({ lastValue: 10 }), deleteMany: result() },
       invoiceSequence: { findMany: query([{ year: 2026, lastValue: 22 }]), deleteMany: result() },
-      invoiceBrandingProfile: { deleteMany: result() },
+      invoiceBrandingProfile: { deleteMany: result() }, invoiceBrandingAsset: { updateMany: result(1) },
     };
     const { audit, prisma } = harness(tx);
     const service = new BillingEntitiesService(prisma as never, audit as never, {} as never);
@@ -229,19 +229,27 @@ describe('QA2 expanded ADMIN local deletion', () => {
       metadata: { historicalSubmissions: 2, selectedInvoices: 3 } }), tx);
   });
 
-  it('deletes an independent issuer mailbox without enabling global fallback', async () => {
+  it('removes a mailbox with history, preserving scoped identities and cancelling safe queued sends', async () => {
     const tx = {
       $queryRaw: query([]), mailConfiguration: {
-        findUnique: query({ id: 'm', billingEntityId: 'issuer', scopeKey: 'BILLING_ENTITY:issuer', enabled: false,
-          inboundSyncEnabled: false, outboundSendEnabled: false, lastSyncUidValidity: null, lastSyncUid: null, lastSyncedAt: null,
-          _count: { threads: 0, emailMessages: 0, operatorReplyOutbox: 0, evidenceFolderCheckpoints: 0, providerEvidenceBindings: 0, dsnFollowUps: 0, dsnReviews: 0 } }),
-        delete: result(),
-      }, integrationHealthEvent: { deleteMany: result() },
+        findUnique: query({ id: 'm', billingEntityId: 'issuer', scopeKey: 'BILLING_ENTITY:issuer', label: 'Company mail',
+          environment: 'PRODUCTION', lastSyncUidValidity: 7n, lastSyncUid: 100n, lastSyncedAt: new Date() }), delete: result(),
+      },
+      communicationOutbox: { updateMany: result(1) }, operatorReplyOutbox: { updateMany: result(1) },
+      communicationThread: { updateMany: result(2) }, emailMessage: { updateMany: result(5) },
+      mailEvidenceFolderCheckpoint: { updateMany: result(1) }, mailProviderEvidenceBinding: { updateMany: result(1) },
+      mailDsnFollowUp: { updateMany: result(1) }, mailDsnReview: { updateMany: result(1) },
+      integrationHealthEvent: { deleteMany: result() },
     };
     const { audit, prisma } = harness(tx);
     const service = new MailSettingsService(prisma as never, {} as never, audit as never, {} as never, {} as never, {} as never, {} as never);
     await expect(service.remove('m', actor)).resolves.toEqual({ id: 'm', deleted: true });
     expect(tx.mailConfiguration.delete).toHaveBeenCalledWith({ where: { id: 'm' } });
+    expect(tx.communicationThread.updateMany).toHaveBeenCalledWith({ where: { mailConfigurationLiveId: 'm' }, data: {
+      mailConfigurationLiveId: null, mailConfigurationLabelSnapshot: 'Company mail', mailConfigurationEnvironmentSnapshot: 'PRODUCTION',
+    } });
+    expect(tx.emailMessage.updateMany).toHaveBeenCalledWith({ where: { mailConfigurationLiveId: 'm' }, data: { mailConfigurationLiveId: null } });
+    expect(tx.mailProviderEvidenceBinding.updateMany).toHaveBeenCalledWith({ where: { mailConfigurationLiveId: 'm' }, data: { mailConfigurationLiveId: null, currentMailboxKey: null, observationEnabled: false } });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ subjectType: 'MailIssuerScope', subjectId: 'issuer', eventKey: 'settings.mail.issuer_override_deleted' }), tx);
   });
 });

@@ -797,7 +797,7 @@ describe('Invoice hardening', () => {
 describe('QA2 retired issuer invoices', () => {
   it('retains the historical issuer display while rejecting preflight for a removed issuer', async () => {
     const historical = invoice({ billingEntityLiveId: null, billingEntity: null });
-    const service = serviceWith({ invoice: { findUnique: jest.fn(() => Promise.resolve(historical)) } },
+    const { service } = serviceWith({ invoice: { findUnique: jest.fn(() => Promise.resolve(historical)) } },
       { validate: jest.fn(() => ({ valid: true, checks: [] })) });
     const view = await service.findOne('invoice-1');
     expect(view.billingEntity).toMatchObject({ id: 'entity-1', code: 'NS', name: 'New Serve', active: false });

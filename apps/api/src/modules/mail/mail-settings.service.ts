@@ -1,3 +1,4 @@
+import { retireMailbox } from './retire-mailbox';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service';
 import type { MutationContext } from '../../common/mutation-context';
@@ -256,39 +257,7 @@ export class MailSettingsService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
-        const record = await tx.mailConfiguration.findUnique({
-          where: { id },
-          select: {
-            id: true, label: true, billingEntityId: true, scopeKey: true, enabled: true,
-            inboundSyncEnabled: true, outboundSendEnabled: true, lastSyncUidValidity: true, lastSyncUid: true,
-            lastSyncedAt: true,
-            _count: { select: { threads: true, emailMessages: true, operatorReplyOutbox: true,
-              evidenceFolderCheckpoints: true, providerEvidenceBindings: true, dsnFollowUps: true, dsnReviews: true } },
-          },
-        });
-        if (!record) throw new NotFoundException('Mail configuration not found.');
-        if (record.enabled && (record.inboundSyncEnabled || record.outboundSendEnabled)) {
-          throw new ConflictException('Turn off sending and synchronization before deleting this mailbox configuration.');
-        }
-        if (record.lastSyncUidValidity !== null || record.lastSyncUid !== null || record.lastSyncedAt !== null ||
-            Object.values(record._count).some(count => count > 0)) {
-          throw new ConflictException('This mailbox contains message history or synchronization evidence. Keep it disabled to preserve that history.');
-        }
-        const health = await tx.integrationHealthEvent.deleteMany({ where: { mailConfigurationId: id } });
-        // Even legacy callers must not route this issuer through GLOBAL after deletion.
-        if (record.billingEntityId) await this.audit.record({
-          actorType: ActorType.USER, actorId: context.actorId, eventKey: 'settings.mail.issuer_override_deleted',
-          subjectType: 'MailIssuerScope', subjectId: record.billingEntityId,
-          metadata: { deletedMailboxId: id }, newState: { dedicatedMailboxRequired: true }, ipAddress: context.ipAddress,
-        }, tx);
-        await tx.mailConfiguration.delete({ where: { id } });
-        await this.audit.record({
-          actorType: ActorType.USER, actorId: context.actorId, eventKey: 'settings.mail.deleted',
-          subjectType: 'MailConfiguration', subjectId: id,
-          oldState: { id, label: record.label, scope: record.scopeKey }, newState: { deleted: true },
-          metadata: { healthRecordsDeleted: health.count }, ipAddress: context.ipAddress,
-        }, tx);
-        return { id, deleted: true };
+        return retireMailbox(tx, this.audit, id, context);
       });
     } catch (error) {
       throwMappedPrismaError(error);

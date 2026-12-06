@@ -22,7 +22,7 @@ export interface ThreadListItem {
   renewalCaseId: string | null;
   lastMessageAt: Date;
   customer: { id: string; customerCode: string; nameEn: string | null; nameAr: string | null; primaryEmail: string } | null;
-  mailConfiguration: { id: string; label: string };
+  mailConfiguration: { id: string; label: string; deleted?: boolean };
   latestMessage: { direction: MessageDirection; preview: string; occurredAt: Date } | null;
   pendingHumanReviewCount: number;
   requiresAttention: boolean;
@@ -199,7 +199,7 @@ export class CommunicationThreadsService {
         renewalCaseId: thread.renewalCaseId,
         lastMessageAt: thread.lastMessageAt,
         customer: thread.customer,
-        mailConfiguration: thread.mailConfiguration,
+        mailConfiguration: thread.mailConfiguration ?? { id: thread.mailConfigurationId, label: thread.mailConfigurationLabelSnapshot ?? 'Deleted mailbox', deleted: true },
         latestMessage: latest ? { direction: latest.direction, preview: preview(latest.bodyText), occurredAt: latest.occurredAt } : null,
         pendingHumanReviewCount: thread._count.messages,
         requiresAttention: thread.status === ThreadStatus.HUMAN_REVIEW || thread._count.messages > 0,
@@ -215,7 +215,7 @@ export class CommunicationThreadsService {
     status: ThreadStatus;
     lastMessageAt: Date;
     customer: { id: string; customerCode: string; nameEn: string | null; nameAr: string | null; primaryEmail: string; status: string } | null;
-    mailConfiguration: { id: string; label: string; environment: string; enabled: boolean };
+    mailConfiguration: { id: string; label: string; environment: string; enabled: boolean; deleted?: boolean };
     renewalCase: { id: string; status: string; dueDate: Date; subscription: { id: string; subscriptionCode: string; name: string } } | null;
     messages: ThreadDetailMessage[];
   }> {
@@ -292,7 +292,7 @@ export class CommunicationThreadsService {
       status: thread.status,
       lastMessageAt: thread.lastMessageAt,
       customer: thread.customer,
-      mailConfiguration: thread.mailConfiguration,
+      mailConfiguration: thread.mailConfiguration ?? { id: thread.mailConfigurationId, label: thread.mailConfigurationLabelSnapshot ?? 'Deleted mailbox', environment: thread.mailConfigurationEnvironmentSnapshot ?? 'Historical', enabled: false, deleted: true },
       renewalCase: thread.renewalCase,
       messages,
     };

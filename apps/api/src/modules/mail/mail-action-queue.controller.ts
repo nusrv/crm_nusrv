@@ -49,10 +49,10 @@ export class MailActionQueueController {
       const rows = await this.prisma.mailDsnReview.findMany({ ...pagination, select: {
         id: true, subject: true, fromAddress: true, reason: true, folder: true,
         sourceSha256: true, bodyText: true, occurredAt: true, createdAt: true, uid: true, uidValidity: true,
-        mailConfiguration: { select: { label: true } },
+        mailConfigurationLabelSnapshot: true, mailConfiguration: { select: { label: true } },
       } });
       return { enabled: true, items: rows.slice(0, PAGE_SIZE).map(row => ({
-        ...row, uid: row.uid.toString(), uidValidity: row.uidValidity.toString(),
+        ...row, mailConfiguration: row.mailConfiguration ?? { label: row.mailConfigurationLabelSnapshot ?? 'Deleted mailbox' }, uid: row.uid.toString(), uidValidity: row.uidValidity.toString(),
         recipient: row.fromAddress, status: 'REVIEW_ONLY',
       })), hasMore: rows.length > PAGE_SIZE };
     }
@@ -61,12 +61,12 @@ export class MailActionQueueController {
         ...pagination, where: { status: selectedStatus }, select: {
           id: true, subjectType: true, subjectId: true, attemptId: true, recipient: true, originalMessageId: true,
           status: true, revision: true, createdAt: true, resolvedById: true, resolvedAt: true, resolutionReason: true,
-          mailConfiguration: { select: { label: true } }, _count: { select: { observations: true } },
+          mailConfigurationLabelSnapshot: true, mailConfiguration: { select: { label: true } }, _count: { select: { observations: true } },
           observations: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 5,
             select: { id: true, folder: true, enhancedStatus: true, createdAt: true } },
         },
       });
-      return { enabled: true, items: rows.slice(0, PAGE_SIZE), hasMore: rows.length > PAGE_SIZE };
+      return { enabled: true, items: rows.slice(0, PAGE_SIZE).map(row => ({ ...row, mailConfiguration: row.mailConfiguration ?? { label: row.mailConfigurationLabelSnapshot ?? 'Deleted mailbox' } })), hasMore: rows.length > PAGE_SIZE };
     }
     if (selected === 'UNCERTAIN_COMMUNICATION') {
       const rows = await this.prisma.communicationOutbox.findMany({ ...pagination, where: { smtpUncertain: true },

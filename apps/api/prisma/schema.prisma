@@ -254,6 +254,7 @@ model BillingEntity {
   legalNameAr            String?                 @map("legal_name_ar") @db.VarChar(500)
   countryCode            String?                 @map("country_code") @db.VarChar(2)
   invoiceBranding        InvoiceBrandingProfile?
+  brandingAssets         InvoiceBrandingAsset[]
   id                     String                  @id @default(uuid()) @db.VarChar(36)
   name                   String
   code                   String                  @unique
@@ -970,6 +971,7 @@ model OperatorReplyOutbox {
   id                  String                    @id @default(uuid()) @db.VarChar(36)
   threadId            String                    @map("thread_id") @db.VarChar(36)
   mailConfigurationId String                    @map("mail_configuration_id") @db.VarChar(36)
+  mailConfigurationLiveId String? @map("mail_configuration_live_id") @db.VarChar(36)
   // NOT NULL (see class doc comment) — the OUTBOUND EmailMessage always exists before this row
   // does, created in the same transaction.
   emailMessageId      String                    @unique @map("email_message_id") @db.VarChar(36)
@@ -1004,13 +1006,15 @@ model OperatorReplyOutbox {
   createdAt           DateTime                  @default(now()) @map("created_at")
   updatedAt           DateTime                  @updatedAt @map("updated_at")
   thread              CommunicationThread       @relation(fields: [threadId], references: [id], onDelete: Restrict)
-  mailConfiguration   MailConfiguration         @relation(fields: [mailConfigurationId], references: [id], onDelete: Restrict)
+  mailConfiguration MailConfiguration? @relation(fields: [mailConfigurationLiveId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "qa2_reply_mail_live_fk")
   emailMessage        EmailMessage              @relation(fields: [emailMessageId], references: [id], onDelete: Restrict)
 
   @@unique([actorId, idempotencyKey])
   @@index([status, queuedAt])
   @@index([status, nextAttemptAt])
   @@index([threadId])
+  @@index([mailConfigurationId], map: "operator_reply_outbox_mail_configuration_id_fkey")
+  @@index([mailConfigurationLiveId], map: "qa2_reply_mail_live_idx")
   @@map("operator_reply_outbox")
 }
 
@@ -1052,6 +1056,9 @@ model CommunicationThread {
   renewalCaseId       String?               @unique @map("renewal_case_id") @db.VarChar(36)
   // Required: a thread must never exist without known mailbox/sender context.
   mailConfigurationId String                @map("mail_configuration_id") @db.VarChar(36)
+  mailConfigurationLiveId String? @map("mail_configuration_live_id") @db.VarChar(36)
+  mailConfigurationLabelSnapshot String? @map("mail_configuration_label_snapshot") @db.VarChar(191)
+  mailConfigurationEnvironmentSnapshot String? @map("mail_configuration_environment_snapshot") @db.VarChar(24)
   subject             String                @db.VarChar(500)
   status              ThreadStatus          @default(OPEN)
   lastMessageAt       DateTime              @map("last_message_at")
@@ -1065,7 +1072,7 @@ model CommunicationThread {
   // to a customer. Requires `renewalCaseId` to remain nullable, which it already is.
   renewalCase         RenewalCase?          @relation(fields: [renewalCaseId], references: [id], onDelete: SetNull)
   // Restrict: a MailConfiguration must never be deleted out from under a thread that references it.
-  mailConfiguration   MailConfiguration     @relation(fields: [mailConfigurationId], references: [id], onDelete: Restrict)
+  mailConfiguration MailConfiguration? @relation(fields: [mailConfigurationLiveId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "qa2_thread_mail_live_fk")
   messages            EmailMessage[]
   operatorReplies     OperatorReplyOutbox[]
 
@@ -1073,6 +1080,7 @@ model CommunicationThread {
   @@index([mailConfigurationId])
   @@index([status])
   @@index([lastMessageAt])
+  @@index([mailConfigurationLiveId], map: "qa2_thread_mail_live_idx")
   @@map("communication_threads")
 }
 
@@ -1107,6 +1115,7 @@ model EmailMessage {
   classificationStatus     ClassificationStatus? @map("classification_status")
   // Required: which mailbox this was fetched from (INBOUND) or sent through (OUTBOUND).
   mailConfigurationId      String                @map("mail_configuration_id") @db.VarChar(36)
+  mailConfigurationLiveId String? @map("mail_configuration_live_id") @db.VarChar(36)
   imapFolder               String?               @map("imap_folder") @db.VarChar(255)
   // BigInt: IMAP UID/UIDVALIDITY are 32-bit unsigned per RFC 3501, which can exceed a JS safe
   // integer only in edge cases, but BigInt is the correct, non-lossy Prisma/MySQL mapping (BIGINT)
@@ -1170,7 +1179,7 @@ model EmailMessage {
   // SetNull, matching CommunicationThread.renewalCase above — never Cascade-delete communication
   // evidence when a (terminal-status) RenewalCase is removed via an existing deletion flow.
   renewalCase              RenewalCase?          @relation(fields: [renewalCaseId], references: [id], onDelete: SetNull)
-  mailConfiguration        MailConfiguration     @relation(fields: [mailConfigurationId], references: [id], onDelete: Restrict)
+  mailConfiguration MailConfiguration? @relation(fields: [mailConfigurationLiveId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "qa2_email_mail_live_fk")
   aiClassifications        AiClassification[]
   outboxEntry              CommunicationOutbox?
   operatorReplyOutboxEntry OperatorReplyOutbox?
@@ -1183,6 +1192,7 @@ model EmailMessage {
   @@index([externalMessageId])
   // Helps Slice C's incremental-sync query ("highest UID already seen for this mailbox/folder").
   @@index([mailConfigurationId, imapFolder, imapUid])
+  @@index([mailConfigurationLiveId], map: "qa2_email_mail_live_idx")
   @@map("email_messages")
 }
 
@@ -1426,6 +1436,7 @@ model MailConfiguration {
 model MailEvidenceFolderCheckpoint {
   id                  String             @id @default(uuid()) @db.VarChar(36)
   mailConfigurationId String             @map("mail_configuration_id") @db.VarChar(36)
+  mailConfigurationLiveId String? @map("mail_configuration_live_id") @db.VarChar(36)
   folderName          String             @map("folder_name") @db.VarChar(255)
   folderIdentityKey   String             @map("folder_identity_key") @db.VarChar(67)
   connectionGeneration String            @default("legacy") @map("connection_generation") @db.VarChar(36)
@@ -1439,13 +1450,14 @@ model MailEvidenceFolderCheckpoint {
   lastError           String?            @map("last_error") @db.VarChar(1000)
   createdAt           DateTime           @default(now()) @map("created_at")
   updatedAt           DateTime           @updatedAt @map("updated_at")
-  mailConfiguration   MailConfiguration  @relation(fields: [mailConfigurationId], references: [id], onDelete: Restrict, map: "mail_evidence_folder_checkpoints_configuration_fkey")
+  mailConfiguration MailConfiguration? @relation(fields: [mailConfigurationLiveId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "qa2_checkpoint_mail_live_fk")
   // P2.C: independent observational metadata; no delivery or customer decision.
   sentObservations    MailSentObservation[]
 
   @@unique([mailConfigurationId, folderIdentityKey, connectionGeneration], map: "mail_evidence_folder_checkpoints_config_identity_uq")
   @@index([mailConfigurationId, sourceKind], map: "mail_evidence_folder_checkpoints_config_kind_idx")
   @@index([syncEnabled], map: "mail_evidence_folder_checkpoints_sync_enabled_idx")
+  @@index([mailConfigurationLiveId], map: "qa2_checkpoint_mail_live_idx")
   @@map("mail_evidence_folder_checkpoints")
 }
 
@@ -1759,14 +1771,17 @@ model InvoiceBrandingProfile {
 model InvoiceBrandingAsset {
   id              String                   @id @default(uuid()) @db.VarChar(36)
   billingEntityId String                   @map("billing_entity_id") @db.VarChar(36)
+  billingEntityLiveId String? @map("billing_entity_live_id") @db.VarChar(36)
   sha256          String                   @db.VarChar(64)
   mimeType        String                   @map("mime_type") @db.VarChar(30)
   bytes           Bytes                    @db.MediumBlob
   createdAt       DateTime                 @default(now()) @map("created_at")
+  billingEntity BillingEntity? @relation(fields: [billingEntityLiveId], references: [id], onDelete: Restrict, map: "qa2_branding_issuer_live_fk")
   profiles        InvoiceBrandingProfile[]
   invoices        Invoice[]
 
   @@unique([billingEntityId, sha256])
+  @@index([billingEntityLiveId], map: "qa2_branding_issuer_live_idx")
   @@map("invoice_branding_assets")
 }
 
@@ -1843,6 +1858,7 @@ model InvoiceQrCorrection {
 model MailProviderEvidenceBinding {
   generation          String            @id @db.VarChar(36)
   mailConfigurationId String            @map("mail_configuration_id") @db.VarChar(36)
+  mailConfigurationLiveId String? @map("mail_configuration_live_id") @db.VarChar(36)
   currentMailboxKey   String?           @unique(map: "mail_provider_bindings_current_uq") @map("current_mailbox_key") @db.VarChar(36)
   providerNamespace   String            @map("provider_namespace") @db.VarChar(64)
   providerAccountId   String            @map("provider_account_id") @db.VarChar(512)
@@ -1850,11 +1866,12 @@ model MailProviderEvidenceBinding {
   observationEnabled  Boolean           @default(false) @map("observation_enabled")
   createdAt           DateTime          @default(now()) @map("created_at")
   updatedAt           DateTime          @updatedAt @map("updated_at")
-  mailConfiguration   MailConfiguration @relation(fields: [mailConfigurationId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "mail_provider_bindings_config_fk")
+  mailConfiguration MailConfiguration? @relation(fields: [mailConfigurationLiveId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "qa2_binding_mail_live_fk")
   observations        MailDsnObservation[]
 
   @@unique([sourceBindingKey, mailConfigurationId], map: "mail_provider_bindings_scope_uq")
   @@index([mailConfigurationId, createdAt], map: "mail_provider_bindings_config_idx")
+  @@index([mailConfigurationLiveId], map: "qa2_binding_mail_live_idx")
   @@map("mail_provider_evidence_bindings")
 }
 
@@ -1862,6 +1879,8 @@ model MailDsnFollowUp {
   id                  String            @id @default(uuid()) @db.VarChar(36)
   followUpKey         String            @unique(map: "mail_dsn_follow_ups_key_uq") @map("follow_up_key") @db.VarChar(80)
   mailConfigurationId String            @map("mail_configuration_id") @db.VarChar(36)
+  mailConfigurationLiveId String? @map("mail_configuration_live_id") @db.VarChar(36)
+  mailConfigurationLabelSnapshot String? @map("mail_configuration_label_snapshot") @db.VarChar(191)
   subjectType         String            @map("subject_type") @db.VarChar(32)
   subjectId           String            @map("subject_id") @db.VarChar(36)
   attemptId           String            @map("attempt_id") @db.VarChar(36)
@@ -1875,12 +1894,14 @@ model MailDsnFollowUp {
   resolutionReason    String?           @map("resolution_reason") @db.VarChar(500)
   createdAt           DateTime          @default(now()) @map("created_at")
   updatedAt           DateTime          @updatedAt @map("updated_at")
-  mailConfiguration   MailConfiguration @relation(fields: [mailConfigurationId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "mail_dsn_follow_ups_config_fk")
+  mailConfiguration MailConfiguration? @relation(fields: [mailConfigurationLiveId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "qa2_followup_mail_live_fk")
   observations        MailDsnObservation[]
 
   @@unique([followUpKey, mailConfigurationId], map: "mail_dsn_follow_ups_scope_uq")
   @@index([status, createdAt], map: "mail_dsn_follow_ups_status_created_idx")
   @@index([subjectType, subjectId, attemptId], map: "mail_dsn_follow_ups_subject_idx")
+  @@index([mailConfigurationId], map: "mail_dsn_follow_ups_config_fk")
+  @@index([mailConfigurationLiveId], map: "qa2_followup_mail_live_idx")
   @@map("mail_dsn_follow_ups")
 }
 
@@ -1909,6 +1930,8 @@ model MailDsnReview {
   id                  String            @id @default(uuid()) @db.VarChar(36)
   identityKey         String            @unique(map: "mail_dsn_reviews_identity_uq") @map("identity_key") @db.VarChar(80)
   mailConfigurationId String            @map("mail_configuration_id") @db.VarChar(36)
+  mailConfigurationLiveId String? @map("mail_configuration_live_id") @db.VarChar(36)
+  mailConfigurationLabelSnapshot String? @map("mail_configuration_label_snapshot") @db.VarChar(191)
   folder              String            @db.VarChar(255)
   uidValidity         BigInt            @map("uid_validity")
   uid                 BigInt
@@ -1919,8 +1942,10 @@ model MailDsnReview {
   bodyText            String            @map("body_text") @db.Text
   occurredAt          DateTime          @map("occurred_at")
   createdAt           DateTime          @default(now()) @map("created_at")
-  mailConfiguration   MailConfiguration @relation(fields: [mailConfigurationId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "mail_dsn_reviews_config_fk")
+  mailConfiguration MailConfiguration? @relation(fields: [mailConfigurationLiveId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "qa2_review_mail_live_fk")
   @@index([createdAt, id], map: "mail_dsn_reviews_created_idx")
+  @@index([mailConfigurationId], map: "mail_dsn_reviews_config_fk")
+  @@index([mailConfigurationLiveId], map: "qa2_review_mail_live_idx")
   @@map("mail_dsn_reviews")
 }
 
