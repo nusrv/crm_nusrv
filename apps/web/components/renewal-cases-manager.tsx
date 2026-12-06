@@ -411,7 +411,7 @@ export function RenewalCasesManager() {
   return (
     <>
       <PageHeading
-        title="Renewal operations"
+        title="Renewals"
         description="Operational management of subscriptions that have entered the renewal workflow — driven by renewal cases, not a raw subscription list. Prepare and review reminders here; email is sent only on explicit human approval."
       />
       {canHold && <div className="mb-3">

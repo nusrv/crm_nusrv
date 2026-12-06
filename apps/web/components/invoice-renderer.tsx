@@ -39,24 +39,22 @@ export function InvoiceRenderer({ invoice }: { invoice: InvoiceView }) {
         Final customer document blocked: verify the official invoice record, graphical QR, issuer details and reconciliation.
       </p>
     );
-  const discrepancy = invoice.officialValueDiscrepancies.length > 0;
+  const discrepancy = official && invoice.officialValueDiscrepancies.length > 0;
   // OD-11: new official invoices use the immutable template version. Historical
   // official records without a personal-v1 marker retain their original layout.
   const personalLayout = presentation?.issuerType === 'INDIVIDUAL' &&
     (!official || presentation.templateVersion === 'personal-v1');
   return (
     <article className={`invoice-document nusrv-paper${personalLayout ? ' personal-invoice-document' : ''}`}>
-      {!official && <div className="invoice-draft-banner">DRAFT / NOT OFFICIAL</div>}
       {personalLayout ? (
         <header className="personal-invoice-header">
           <div className="personal-invoice-title">
             <div>
               <p className="personal-invoice-eyebrow">Individual / Personal</p>
               <h1>Invoice <span dir="rtl">فاتورة</span></h1>
-              <p>{invoice.internalReference}</p>
             </div>
             <dl className="personal-invoice-meta">
-              <dt>Electronic Invoice Number</dt><dd>{official ? invoice.fawtaraInvoiceNumber : 'Not issued'}</dd>
+              <dt>Electronic Invoice Number</dt><dd>{official ? invoice.fawtaraInvoiceNumber : ''}</dd>
               <dt>Invoice Date</dt><dd>{date(invoice.invoiceDate)}</dd>
               <dt>Invoice Type</dt><dd>{invoice.invoiceTypeName ? invoice.invoiceTypeName.startsWith('1') ? 'Export Invoice' : 'Local Invoice' : 'Service Invoice'}</dd>
               <dt>Currency</dt><dd>{invoice.effectiveCurrencyCode}</dd>
@@ -110,9 +108,9 @@ export function InvoiceRenderer({ invoice }: { invoice: InvoiceView }) {
             <p>{visible.country && (details.countryName || presentation?.countryCode)}</p>
           </div>
           <div className="nusrv-rule" />
-          <h1>Invoice {invoice.internalReference}</h1>
+          <h1>Invoice</h1>
           <p className="nusrv-ein">
-            Electronic Invoice Number: {official ? invoice.fawtaraInvoiceNumber : 'Not issued'}
+            Electronic Invoice Number: {official ? invoice.fawtaraInvoiceNumber : ''}
           </p>
           <dl className="nusrv-meta">
             <dt>Invoice Date:</dt>
@@ -259,7 +257,6 @@ export function InvoiceRenderer({ invoice }: { invoice: InvoiceView }) {
             .join(' | ')}
         </p>
         <p>{official && invoice.fawtaraInvoiceUuid}</p>
-        <p>{official ? 'Electronic invoice' : 'DRAFT / NOT OFFICIAL'}</p>
       </footer>
     </article>
   );

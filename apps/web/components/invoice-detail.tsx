@@ -128,7 +128,6 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
           body: JSON.stringify({
             invoiceDate: String(form.get('invoiceDate')),
             presentationVisibility: visibility,
-            invoiceTypeName: String(form.get('invoiceTypeName')) || undefined,
             issuerCountryCode: String(form.get('issuerCountryCode')) || undefined,
             buyerCountryCode: String(form.get('buyerCountryCode')) || undefined,
             issuerBankDetails: form.has('issuerBankDetails')
@@ -335,39 +334,12 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
       </div>
       {admin && invoice.status === 'DRAFT' && (
         <section className="panel no-print mb-6">
-          <h3 className="text-xl font-semibold">Review and edit draft snapshot</h3>
-          <p className="muted mt-1 text-sm">
-            Relationships and issuer identity are fixed. Editing this snapshot never changes the
-            source Customer or Subscription.
-          </p>
+          <h3 className="text-xl font-semibold">Edit invoice</h3>
           <form className="form-grid mt-5" onSubmit={(event) => void saveDraft(event)}>
-            <div className="field-wide">
+            <details className="field-wide">
+              <summary>Print settings</summary>
               <InvoiceVisibilityEditor value={visibility} onChange={setVisibility} />
-              <p>
-                Only this DRAFT snapshot changes. Issuer profile defaults and tax payload fields are
-                unaffected.
-              </p>
-            </div>
-            <label>
-              Official invoice profile
-              <select name="invoiceTypeName" defaultValue={invoice.invoiceTypeName || ''} required>
-                <option value="">Select explicitly</option>
-                {[
-                  ['011', 'Income local cash'],
-                  ['021', 'Income local receivable'],
-                  ['111', 'Income export cash'],
-                  ['121', 'Income export receivable'],
-                  ['012', 'General local cash'],
-                  ['022', 'General local receivable'],
-                  ['112', 'General export cash'],
-                  ['122', 'General export receivable'],
-                ].map(([v, l]) => (
-                  <option key={v} value={v}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-            </label>
+            </details>
             <Field
               label="Issuer ISO country code"
               name="issuerCountryCode"
@@ -399,10 +371,6 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
                 show/hide them; master edits affect future invoices only.
               </p>
             )}
-            <p>
-              General categories: S = taxed, Z = exempt, O = zero rated. Income profile: explicit
-              INCOME and rate 0.
-            </p>
 
             <Field
               label="Invoice date"
@@ -545,9 +513,8 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
         </section>
       )}
 
-      <details className="panel no-print mb-6">
-        <summary>Advanced — historical JoFotara submissions (API deferred)</summary>
-        <p>Real API submission is disabled. Record official invoices issued outside CRM.</p>
+      {history.length > 0 && <details className="panel no-print mb-6">
+        <summary>Submission history</summary>
         {history.map((h) => (
           <div key={h.id}>
             <strong>
@@ -559,7 +526,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
             <small className="break-all">XML SHA-256: {h.requestXmlHash}</small>
           </div>
         ))}
-      </details>
+      </details>}
       {admin && invoice.status === 'READY_FOR_FAWTARA' && !invoice.submissionPending && (
         <section className="panel no-print mb-6">
           <h3 className="text-xl font-semibold">تثبيت الفاتورة الرسمية / Officialize Invoice</h3>

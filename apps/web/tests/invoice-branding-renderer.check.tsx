@@ -123,13 +123,14 @@ assert.equal((personalHtml.match(/Sales Tax No\./g) ?? []).length, 1);
 assert(!personalHtml.includes('Tax / National No.'));
 assert(!personalHtml.includes('87654321'));
 const draftHtml = render({ ...personal, status: 'DRAFT' });
-assert(draftHtml.includes('DRAFT / NOT OFFICIAL'));
+assert(!draftHtml.includes('DRAFT / NOT OFFICIAL'));
 assert(!draftHtml.includes('Seller Address'));
 assert(!draftHtml.includes('12345678'));
 assert(!draftHtml.includes('Official JoFotara QR'));
 assert(draftHtml.includes('personal-invoice-document'));
 assert(!draftHtml.includes('Layout proposal'));
-assert(draftHtml.includes('Not issued'));
+assert(!draftHtml.includes('Not issued'));
+assert(!draftHtml.includes('INV-1'));
 assert(!draftHtml.includes('OFFICIAL-1'));
 assert(!draftHtml.includes('OFFICIALFIXTURE'));
 assert(!personalHtml.includes('personal-invoice-document'));
@@ -243,7 +244,11 @@ const independentDraft = render(view({
   lines: [{ ...view().lines[0]!, taxRate: null }],
 }));
 assert(independentDraft.includes('Tax review required'));
-assert(independentDraft.includes('DRAFT / NOT OFFICIAL'));
+assert(!independentDraft.includes('DRAFT / NOT OFFICIAL'));
+assert(!independentDraft.includes('Not issued'));
+assert(!independentDraft.includes('INV-1'));
+assert(!newServe.includes('INV-1'));
+assert(!foresight.includes('INV-1'));
 assert(!independentDraft.includes('Official JoFotara QR'));
 
 const historical = view({
