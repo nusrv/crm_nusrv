@@ -1,3 +1,4 @@
+import { requireCurrentOperator } from '../../identity/current-operator';
 import { createHash } from 'node:crypto';
 import {
   BadRequestException,
@@ -151,12 +152,14 @@ export class LegacyImportService {
     ]);
 
     const batch = await this.prisma.$transaction(async (tx) => {
+      const actor = await requireCurrentOperator(tx, context.actorId);
       const created = await tx.legacyImportBatch.create({
         data: {
           sourceFileName: file.originalname,
           sourceFileHash,
           sourceFileSize: file.size,
-          uploadedById: context.actorId,
+          uploadedById: actor.id,
+          uploadedByNameSnapshot: actor.displayName,
           totalRows: parsedRows.length,
         },
       });
@@ -344,12 +347,14 @@ export class LegacyImportService {
     ]);
 
     const batch = await this.prisma.$transaction(async (tx) => {
+      const actor = await requireCurrentOperator(tx, context.actorId);
       const created = await tx.legacyImportBatch.create({
         data: {
           sourceFileName: file.originalname,
           sourceFileHash,
           sourceFileSize: file.size,
-          uploadedById: context.actorId,
+          uploadedById: actor.id,
+          uploadedByNameSnapshot: actor.displayName,
           totalRows: parsed.subscriptions.length,
         },
       });
@@ -776,7 +781,6 @@ export class LegacyImportService {
         where,
         include: {
           _count: { select: { rows: true } },
-          uploadedBy: { select: { displayName: true } },
         },
         orderBy: { createdAt: 'desc' },
         skip: (query.page - 1) * query.pageSize,
@@ -784,14 +788,13 @@ export class LegacyImportService {
       }),
       this.prisma.legacyImportBatch.count({ where }),
     ]);
-    return { data, meta: pageMetadata(total, query.page, query.pageSize) };
+    return { data: data.map(batch => ({ ...batch, uploadedBy: { id: batch.uploadedById, displayName: batch.uploadedByNameSnapshot } })), meta: pageMetadata(total, query.page, query.pageSize) };
   }
 
   async getBatch(id: string) {
     const batch = await this.prisma.legacyImportBatch.findUnique({
       where: { id },
       include: {
-        uploadedBy: { select: { id: true, displayName: true } },
         rows: {
           select: {
             status: true,
@@ -830,7 +833,7 @@ export class LegacyImportService {
         .length,
     };
     const safeBatch = Object.fromEntries(Object.entries(batch).filter(([key]) => key !== 'rows'));
-    return { ...safeBatch, summary };
+    return { ...safeBatch, uploadedBy: { id: batch.uploadedById, displayName: batch.uploadedByNameSnapshot }, summary };
   }
 
   async listRows(batchId: string, query: ImportRowListQueryDto) {
@@ -947,6 +950,7 @@ export class LegacyImportService {
 
   async approveRow(id: string, context: MutationContext) {
     const result = await this.prisma.$transaction(async (tx) => {
+      await requireCurrentOperator(tx, context.actorId);
       const row = await tx.legacyImportRow.findUnique({
         where: { id },
         include: { subscriptionLinks: { include: { subscription: true } } },

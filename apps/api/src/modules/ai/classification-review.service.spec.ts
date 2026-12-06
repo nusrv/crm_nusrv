@@ -17,6 +17,7 @@ function harness(classification: { id: string; emailMessageId: string } | null) 
     return Promise.resolve();
   });
   const tx = {
+    $queryRaw: jest.fn(() => Promise.resolve([{ id: 'user-1', displayName: 'Operator' }])),
     classificationReview: { create },
     emailMessage: { update: emailMessageUpdate },
   };

@@ -472,7 +472,7 @@ liveDescribe('Phase 3 Slice A MariaDB communication-domain integration', () => {
     ).rejects.toThrow();
   });
 
-  it('L2: a ClassificationReview cannot be created against a non-existent classification or reviewer', async () => {
+  it('L2: a ClassificationReview requires an existing classification but retains historical actor identity independently', async () => {
     const thread = await prisma.communicationThread.create({
       data: { mailConfigurationId, subject: 'FK check thread', lastMessageAt: new Date() },
     });
@@ -511,16 +511,15 @@ liveDescribe('Phase 3 Slice A MariaDB communication-domain integration', () => {
       }),
     ).rejects.toThrow();
 
-    await expect(
-      prisma.classificationReview.create({
-        data: {
-          aiClassificationId: classification.id,
-          reviewerId: randomUUID(),
-          correctedIntent: 'OTHER',
-          correctedResultJson: {},
-        },
-      }),
-    ).rejects.toThrow();
+    const historicalReviewer = await prisma.user.create({ data: {
+      email: `deleted-reviewer-${randomUUID()}@example.test`, displayName: 'Historical reviewer', passwordHash: 'test-only',
+    } });
+    const review = await prisma.classificationReview.create({ data: {
+      aiClassificationId: classification.id, reviewerId: historicalReviewer.id,
+      correctedIntent: 'OTHER', correctedResultJson: {},
+    } });
+    await prisma.user.delete({ where: { id: historicalReviewer.id } });
+    expect((await prisma.classificationReview.findUniqueOrThrow({ where: { id: review.id } })).reviewerId).toBe(historicalReviewer.id);
   });
 
   // ----------------------------------------------------------------------------------------

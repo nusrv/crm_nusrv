@@ -675,12 +675,6 @@ model User {
   sessions              AuthSession[]
   mfaMethods            UserMfaMethod[]
   renewalCases          RenewalCase[]
-  importBatches         LegacyImportBatch[]    @relation("LegacyImportBatchCreator")
-  approvedImportRows    LegacyImportRow[]      @relation("LegacyImportRowApprover")
-  createdRenewalHolds   RenewalHold[]          @relation("RenewalHoldCreator")
-  releasedRenewalHolds  RenewalHold[]          @relation("RenewalHoldReleaser")
-  classificationReviews ClassificationReview[]
-  operatorReplies       OperatorReplyOutbox[]
 
   @@map("users")
 }
@@ -751,14 +745,16 @@ model LegacyImportBatch {
   sourceFileHash String                  @unique @map("source_file_hash")
   sourceFileSize Int                     @map("source_file_size")
   status         LegacyImportBatchStatus @default(STAGED)
+  // Historical attribution independent of current authentication accounts.
   uploadedById   String                  @map("uploaded_by_id") @db.VarChar(36)
+  uploadedByNameSnapshot String?         @map("uploaded_by_name_snapshot") @db.VarChar(191)
   totalRows      Int                     @default(0) @map("total_rows")
   createdAt      DateTime                @default(now()) @map("created_at")
   updatedAt      DateTime                @updatedAt @map("updated_at")
-  uploadedBy     User                    @relation("LegacyImportBatchCreator", fields: [uploadedById], references: [id], onDelete: Restrict)
   rows           LegacyImportRow[]
 
   @@index([status, createdAt])
+  @@index([uploadedById], map: "legacy_import_batches_uploaded_by_id_fkey")
   @@map("legacy_import_batches")
 }
 
@@ -791,13 +787,13 @@ model LegacyImportRow {
   candidateCustomer   Customer?                      @relation("LegacyCandidateCustomer", fields: [candidateCustomerId], references: [id], onDelete: Restrict)
   billingEntity       BillingEntity?                 @relation(fields: [billingEntityId], references: [id], onDelete: Restrict)
   approvedCustomer    Customer?                      @relation("LegacyApprovedCustomer", fields: [approvedCustomerId], references: [id], onDelete: Restrict)
-  approvedBy          User?                          @relation("LegacyImportRowApprover", fields: [approvedById], references: [id], onDelete: Restrict)
   subscriptionLinks   LegacyImportSubscriptionLink[]
 
   @@unique([batchId, sheetName, sourceRowNumber])
   @@index([batchId, status])
   @@index([candidateCustomerId])
   @@index([approvedCustomerId])
+  @@index([approvedById], map: "legacy_import_rows_approved_by_id_fkey")
   @@map("legacy_import_rows")
 }
 
@@ -877,8 +873,6 @@ model RenewalHold {
   releasedAt                 DateTime?   @map("released_at")
   createdAt                  DateTime    @default(now()) @map("created_at")
   renewalCase                RenewalCase @relation(fields: [renewalCaseId], references: [id], onDelete: Restrict)
-  createdBy                  User        @relation("RenewalHoldCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  releasedBy                 User?       @relation("RenewalHoldReleaser", fields: [releasedById], references: [id], onDelete: Restrict)
 
   @@index([renewalCaseId, active, expiresAt])
   @@index([createdById])
@@ -996,7 +990,7 @@ model OperatorReplyOutbox {
   // never violate this index no matter what idempotencyKey value either one chose.
   idempotencyKey      String                    @map("idempotency_key") @db.VarChar(191)
   // The authenticated operator who sent this reply — never client-supplied, always
-  // request.user.id. Restrict: a User must never be deleted out from under an audit-relevant send.
+  // request.user.id. Historical identity remains immutable if the authentication account is deleted.
   actorId             String                    @map("actor_id") @db.VarChar(36)
   queuedAt            DateTime                  @default(now()) @map("queued_at")
   createdAt           DateTime                  @default(now()) @map("created_at")
@@ -1004,7 +998,6 @@ model OperatorReplyOutbox {
   thread              CommunicationThread       @relation(fields: [threadId], references: [id], onDelete: Restrict)
   mailConfiguration   MailConfiguration         @relation(fields: [mailConfigurationId], references: [id], onDelete: Restrict)
   emailMessage        EmailMessage              @relation(fields: [emailMessageId], references: [id], onDelete: Restrict)
-  actor               User                      @relation(fields: [actorId], references: [id], onDelete: Restrict)
 
   @@unique([actorId, idempotencyKey])
   @@index([status, queuedAt])
@@ -1322,7 +1315,6 @@ model ClassificationReview {
   resultingAction     String?          @map("resulting_action") @db.VarChar(191)
   createdAt           DateTime         @default(now()) @map("created_at")
   aiClassification    AiClassification @relation(fields: [aiClassificationId], references: [id], onDelete: Restrict)
-  reviewer            User             @relation(fields: [reviewerId], references: [id], onDelete: Restrict)
 
   @@index([reviewerId])
   // Serves rule A only (see the model comment above): WHERE aiClassificationId = ? (an equality

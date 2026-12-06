@@ -98,7 +98,7 @@ export class StaffService {
     });
   }
 
-  // Physical deletion of an independent staff account; preserve existing activity attribution.
+  // Physical deletion of a staff account; preserve existing activity attribution.
   remove(principal: AuthenticatedUser, id: string, input: ReauthenticateDto) {
     return this.prisma.$transaction(async tx => {
       const actor = await this.authorize(tx, principal, input);
@@ -109,17 +109,24 @@ export class StaffService {
         const targetAdmin = await tx.userRole.count({ where: { userId: id, role: { code: 'ADMIN' } } });
         if (targetAdmin && count <= 1) throw new ConflictException('At least one active administrator is required.');
       }
-      // The following relations retain the historical identity of their human operator.
-      if (await tx.legacyImportBatch.count({ where: { uploadedById: id } }) ||
-          await tx.legacyImportRow.count({ where: { approvedById: id } }) ||
-          await tx.renewalHold.count({ where: { OR: [{ createdById: id }, { releasedById: id }] } }) ||
-          await tx.classificationReview.count({ where: { reviewerId: id } }) ||
-          await tx.operatorReplyOutbox.count({ where: { actorId: id } })) {
-        throw new ConflictException('This account has recorded activity that requires its identity. Disable it to retain the activity history.');
+      // Existing records keep their immutable actor IDs. Serialize with send leases;
+      // pending safe work is cancelled, never silently reassigned to another operator.
+      const replies = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status FROM operator_reply_outbox WHERE actor_id = ${id} FOR UPDATE`;
+      const reminders = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status FROM communication_outbox WHERE manual_approved_by = ${id} FOR UPDATE`;
+      if ([...replies, ...reminders].some(row => row.status === 'PROCESSING')) {
+        throw new ConflictException('This account has an active sending attempt. Retry after it finishes.');
       }
+      const safeQueued = { status: 'QUEUED' as const, smtpUncertain: false,
+        OR: [{ attempts: 0 }, { smtpRetrySafe: true }] };
+      const cancelledReply = await tx.operatorReplyOutbox.updateMany({ where: { actorId: id, ...safeQueued },
+        data: { status: 'CANCELLED', smtpRetrySafe: false, nextAttemptAt: null, lastError: 'Authorizing account deleted.' } });
+      const cancelledReminder = await tx.communicationOutbox.updateMany({ where: { manualApprovedBy: id, ...safeQueued },
+        data: { status: 'CANCELLED', smtpRetrySafe: false, nextAttemptAt: null, lastError: 'Authorizing account deleted.' } });
       // UserRole, AuthSession and UserMfaMethod cascade; assigned renewal cases become unassigned.
       await tx.user.delete({ where: { id } });
-      await this.event(tx, actor.id, id, 'identity.staff_deleted', { email: target.email, displayName: target.displayName, active: target.active });
+      await this.event(tx, actor.id, id, 'identity.staff_deleted', { email: target.email, displayName: target.displayName, active: target.active, cancelledReplies: cancelledReply.count, cancelledReminders: cancelledReminder.count });
       return { id, deleted: true };
     });
   }

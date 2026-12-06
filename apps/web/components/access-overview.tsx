@@ -117,7 +117,7 @@ export function AccessOverview() {
         <h3 className="font-semibold">{actionLabel[action]}{target ? ' — ' + target.email : ''}</h3>
         {action === 'create' && <><label className="block">Name<input className="input" name="displayName" required maxLength={100} /></label><label className="block">Email<input className="input" name="email" type="email" required maxLength={254} /></label></>}
         {action === 'reset' && <p className="text-sm">This revokes existing sessions, clears the target’s authenticator and issues a new temporary password. Verify their identity before sharing it securely.</p>}
-        {action === 'delete' && <p className="text-sm">Permanently remove this account and its sign-in access. Recorded activity may require retaining the account.</p>}
+        {action === 'delete' && <p className="text-sm">Permanently remove this account and its sign-in access. Previous activity remains attributed to this account in the audit history.</p>}
         {action === 'active' && <p className="text-sm">Changing account access revokes all current sessions.</p>}
         {action === 'password' && <><label className="block">New password<input className="input" type="password" name="newPassword" required minLength={12} maxLength={128} autoComplete="new-password" /></label><label className="block">Confirm password<input className="input" type="password" name="confirmPassword" required minLength={12} maxLength={128} autoComplete="new-password" /></label></>}
         {action === 'confirm' && <label className="block">Six-digit code from the new authenticator<input className="input" name="enrollmentCode" required pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code" /></label>}

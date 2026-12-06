@@ -1,3 +1,4 @@
+import { requireCurrentOperator } from '../../identity/current-operator';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
@@ -49,6 +50,7 @@ export class ClassificationReviewService {
     };
 
     return this.prisma.$transaction(async (tx) => {
+      await requireCurrentOperator(tx, input.reviewerId);
       // Slice G §10 — moved to be the FIRST write in this transaction, deliberately: this is one
       // side of the closed AI-routing/human-review race. AiRoutingService's own AUTO_ACCEPT
       // transaction touches this SAME EmailMessage row as ITS first write too (a guarded, same-value

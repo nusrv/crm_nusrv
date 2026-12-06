@@ -1,3 +1,4 @@
+import { requireCurrentOperator } from '../../identity/current-operator';
 import { deleteLockedOutboxRows, type LockedOutboxRow } from '../mail/local-outbox-deletion';
 import { summarizeSmtpEvidence } from '../mail/smtp-evidence-summary';
 import { projectReminderState } from './reminder-state';
@@ -319,6 +320,7 @@ export class RenewalCasesService {
       throw new BadRequestException('Hold expiration must be in the future.');
     }
     return this.prisma.$transaction(async (tx) => {
+      await requireCurrentOperator(tx, context.actorId);
       const hold = await tx.renewalHold.create({
         data: {
           renewalCaseId: id,
@@ -353,6 +355,7 @@ export class RenewalCasesService {
     if (!oldState) throw new NotFoundException('Renewal hold not found.');
     if (!oldState.active) throw new ConflictException('Renewal hold is already released.');
     return this.prisma.$transaction(async (tx) => {
+      await requireCurrentOperator(tx, context.actorId);
       const hold = await tx.renewalHold.update({
         where: { id: holdId },
         data: { active: false, releasedById: context.actorId, releasedAt: this.clock.now() },

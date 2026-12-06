@@ -322,6 +322,7 @@ describe('LegacyImportService', () => {
       validationStatus: 'INVALID',
     };
     const tx = {
+      $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : [])),
       legacyImportRow: {
         findMany: jest.fn(() => Promise.resolve([persistedRow])),
         update: jest.fn((input: { data: Record<string, unknown> }) => {
@@ -535,6 +536,7 @@ describe('LegacyImportService', () => {
     const subscription = { id: 'subscription-id', name: 'Legacy Hosting' };
     const rateToJod = { mul: jest.fn(() => ({ toDecimalPlaces: () => '100.000' })) };
     const tx = {
+      $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : [])),
       legacyImportRow: {
         findUnique: jest
           .fn<() => Promise<typeof readyRow | typeof approvedRow>>()
@@ -639,6 +641,7 @@ describe('LegacyImportService', () => {
     const customer = { id: 'customer-id', contacts: [] };
     const rateToJod = { mul: jest.fn(() => ({ toDecimalPlaces: () => '100.000' })) };
     const tx = {
+      $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : [])),
       legacyImportRow: {
         findUnique: jest
           .fn<() => Promise<typeof rowA>>()
@@ -754,6 +757,7 @@ describe('LegacyImportService', () => {
     const nsCustomer = { id: 'ns-customer-id', customerCode: 'NS0001', contacts: [] };
     const rateToJod = { mul: jest.fn(() => ({ toDecimalPlaces: () => '100.000' })) };
     const tx = {
+      $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : [])),
       legacyImportRow: {
         findUnique: jest
           .fn<() => Promise<typeof ffRow>>()
@@ -867,6 +871,7 @@ describe('LegacyImportService', () => {
     const existingCustomer = { id: 'existing-customer-id', customerCode: 'FF0007' };
     const rateToJod = { mul: jest.fn(() => ({ toDecimalPlaces: () => '100.000' })) };
     const tx = {
+      $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : [])),
       legacyImportRow: {
         findUnique: jest.fn(() => Promise.resolve(row)),
         updateMany: jest.fn(() => Promise.resolve({ count: 1 })),
@@ -918,6 +923,7 @@ describe('LegacyImportService', () => {
   it('stages the same canonical Customer_ID under two Billing Entities with distinct customer references, and the same reference for rows sharing both', async () => {
     const createdRows: Array<{ data: Record<string, unknown> }> = [];
     const tx = {
+      $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : [])),
       legacyImportBatch: { create: jest.fn(() => Promise.resolve({ id: 'batch-id' })) },
       legacyImportRow: {
         create: jest.fn((input: { data: Record<string, unknown> }) => {
@@ -1012,6 +1018,7 @@ describe('LegacyImportService', () => {
     };
     const createdRows: Array<{ data: Record<string, unknown> }> = [];
     const tx = {
+      $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : [])),
       legacyImportBatch: { create: jest.fn(() => Promise.resolve({ id: 'batch-id' })) },
       legacyImportRow: {
         create: jest.fn((input: { data: Record<string, unknown> }) => {
@@ -1065,6 +1072,7 @@ describe('LegacyImportService', () => {
 
   it('refuses approval while a row still requires manual review', async () => {
     const tx = {
+      $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : [])),
       legacyImportRow: {
         findUnique: jest.fn(() =>
           Promise.resolve({ id: 'row-id', status: LegacyImportRowStatus.REQUIRES_MANUAL_REVIEW }),
@@ -1100,6 +1108,7 @@ describe('LegacyImportService', () => {
     };
     const createdRows: Array<{ data: Record<string, unknown> }> = [];
     const tx = {
+      $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : [])),
       legacyImportBatch: { create: jest.fn(() => Promise.resolve({ id: 'batch-id' })) },
       legacyImportRow: {
         create: jest.fn((input: { data: Record<string, unknown> }) => {
@@ -1221,6 +1230,7 @@ describe('LegacyImportService.approveRow Subscription Code generation', () => {
     };
     const customer = { id: 'customer-id', contacts: [] };
     const tx = {
+      $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : [])),
       legacyImportRow: {
         findUnique: jest.fn(() => Promise.resolve(row)),
         updateMany: jest.fn(() => Promise.resolve({ count: 1 })),
@@ -1289,6 +1299,7 @@ describe('LegacyImportService.approveRow Subscription Code generation', () => {
     };
     const existingCustomer = { id: 'existing-customer-id', customerCode: 'FF0050' };
     const tx = {
+      $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : [])),
       legacyImportRow: {
         findUnique: jest.fn(() => Promise.resolve(row)),
         updateMany: jest.fn(() => Promise.resolve({ count: 1 })),

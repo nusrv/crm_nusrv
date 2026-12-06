@@ -1,3 +1,4 @@
+import { requireCurrentOperator } from '../../identity/current-operator';
 import { deleteLockedOutboxRows, isDeletedOutboxRequest, type LockedOutboxRow } from '../mail/local-outbox-deletion';
 import { summarizeSmtpEvidence } from '../mail/smtp-evidence-summary';
 import { outboundMailboxEvidence } from '../mail/outbound-mailbox-evidence';
@@ -88,6 +89,7 @@ export class OperatorReplyService {
     const idempotencyKey = parsed.data.idempotencyKey;
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await requireCurrentOperator(tx, actorId);
         const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM communication_threads WHERE id = ${threadId} FOR UPDATE`;
         if (!parent.length) throw new NotFoundException('Communication thread not found.');
         if (await isDeletedOutboxRequest(tx, 'OperatorReplyOutbox', idempotencyKey, actorId, outboxId)) {
@@ -214,6 +216,7 @@ export class OperatorReplyService {
 
     try {
       const created = await this.prisma.$transaction(async (tx) => {
+        await requireCurrentOperator(tx, input.actorId);
         const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM communication_threads WHERE id = ${thread.id} FOR UPDATE`;
         if (!parent.length) throw new NotFoundException('Communication thread not found.');
         if (await isDeletedOutboxRequest(tx, 'OperatorReplyOutbox', input.idempotencyKey, input.actorId)) {

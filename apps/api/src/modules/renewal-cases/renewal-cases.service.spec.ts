@@ -22,7 +22,7 @@ describe('RenewalCasesService holds', () => {
       active: true,
       createdById: 'actor-id',
     };
-    const tx = { renewalHold: { create: jest.fn(() => Promise.resolve(hold)) } };
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'actor-id', displayName: 'Operator' }])), renewalHold: { create: jest.fn(() => Promise.resolve(hold)) } };
     const prisma = {
       renewalCase: { findUnique: jest.fn(() => Promise.resolve({ id: 'case-id' })) },
       $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
@@ -55,7 +55,7 @@ describe('RenewalCasesService holds', () => {
   it('releases an active hold with actor and timestamp audit data', async () => {
     const oldState = { id: 'hold-id', renewalCaseId: 'case-id', active: true };
     const released = { ...oldState, active: false, releasedById: 'actor-id', releasedAt: now };
-    const tx = { renewalHold: { update: jest.fn(() => Promise.resolve(released)) } };
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'actor-id', displayName: 'Operator' }])), renewalHold: { update: jest.fn(() => Promise.resolve(released)) } };
     const prisma = {
       renewalHold: { findFirst: jest.fn(() => Promise.resolve(oldState)) },
       $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
