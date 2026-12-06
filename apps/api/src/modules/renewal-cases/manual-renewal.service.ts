@@ -69,9 +69,10 @@ export class ManualRenewalService {
     const reference = readableRenewalReference(id, row.dueDate);
     const identifiers = customerServiceIdentifiers(sub.identifiers);
     const packageName = sub.packageNameSnapshot?.trim() || sub.servicePackage?.name;
+    const serviceName = sub.serviceType?.name ?? sub.serviceTypeNameSnapshot;
     const details = [
       `Subscription: ${sub.name}`,
-      sub.serviceType?.name ? `Service: ${sub.serviceType.name}` : null,
+      serviceName ? `Service: ${serviceName}` : null,
       packageName && packageName !== sub.name ? `Package: ${packageName}` : null,
       ...identifiers,
       ...customerPackageDetails(sub.packageSpecificationsSnapshot),

@@ -430,7 +430,8 @@ model ServiceType {
 
 model ServicePackage {
   id              String               @id @default(uuid()) @db.VarChar(36)
-  serviceTypeId   String               @map("service_type_id") @db.VarChar(36)
+  serviceTypeId   String?              @map("service_type_id") @db.VarChar(36)
+  serviceTypeNameSnapshot String?      @map("service_type_name_snapshot") @db.VarChar(191)
   code            String               @unique @db.VarChar(100)
   name            String               @db.VarChar(191)
   kind            PackageKind          @default(STANDARD)
@@ -440,7 +441,7 @@ model ServicePackage {
   active          Boolean              @default(true)
   createdAt       DateTime             @default(now()) @map("created_at")
   updatedAt       DateTime             @updatedAt @map("updated_at")
-  serviceType     ServiceType          @relation(fields: [serviceTypeId], references: [id], onDelete: Restrict)
+  serviceType     ServiceType?         @relation(fields: [serviceTypeId], references: [id], onDelete: Restrict)
   terms           ServicePackageTerm[]
   subscriptions   Subscription[]
 
@@ -501,7 +502,8 @@ model SubscriptionCodeSequence {
 model Subscription {
   id                            String                        @id @default(uuid()) @db.VarChar(36)
   customerId                    String                        @map("customer_id") @db.VarChar(36)
-  serviceTypeId                 String                        @map("service_type_id") @db.VarChar(36)
+  serviceTypeId                 String?                       @map("service_type_id") @db.VarChar(36)
+  serviceTypeNameSnapshot       String?                       @map("service_type_name_snapshot") @db.VarChar(191)
   servicePackageId              String?                       @map("service_package_id") @db.VarChar(36)
   subscriptionCode              String                        @unique @map("subscription_code")
   name                          String
@@ -537,7 +539,7 @@ model Subscription {
   updatedAt                     DateTime                      @updatedAt @map("updated_at")
   customer                      Customer                      @relation(fields: [customerId], references: [id], onDelete: Restrict)
   currencyDefinition            Currency?                     @relation(fields: [currencyDefinitionCode], references: [code], onDelete: SetNull, onUpdate: Restrict)
-  serviceType                   ServiceType                   @relation(fields: [serviceTypeId], references: [id], onDelete: Restrict)
+  serviceType                   ServiceType?                  @relation(fields: [serviceTypeId], references: [id], onDelete: Restrict)
   servicePackage                ServicePackage?               @relation(fields: [servicePackageId], references: [id], onDelete: Restrict)
   identifiers                   SubscriptionIdentifier[]
   connections                   SubscriptionConnection[]

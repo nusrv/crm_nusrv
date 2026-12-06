@@ -224,14 +224,16 @@ export class SubscriptionsService {
     const finalRenewalDate = renewalDate ?? oldState.renewalDate;
     this.validateDates(finalStartDate.toISOString(), finalRenewalDate.toISOString());
 
-    const parentChanged = input.serviceTypeId || input.servicePackageId;
-    const servicePackage = parentChanged
-      ? await this.requireParents(
-          oldState.customerId,
-          input.serviceTypeId ?? oldState.serviceTypeId,
-          input.servicePackageId ?? oldState.servicePackageId ?? undefined,
-        )
-      : oldState.servicePackage;
+    const typeChanged = input.serviceTypeId !== undefined && input.serviceTypeId !== oldState.serviceTypeId;
+    const packageChanged = input.servicePackageId !== undefined && input.servicePackageId !== oldState.servicePackageId;
+    const requestedType = input.serviceTypeId ?? oldState.serviceTypeId;
+    const requestedPackage = input.servicePackageId === undefined ? oldState.servicePackageId : input.servicePackageId;
+    if ((typeChanged || (packageChanged && requestedPackage)) && !requestedType) {
+      throw new BadRequestException('Select an active service type before assigning a package.');
+    }
+    const servicePackage = requestedType && (typeChanged || packageChanged)
+      ? await this.requireParents(oldState.customerId, requestedType, requestedPackage ?? undefined)
+      : packageChanged ? null : oldState.servicePackage;
     const priceChanged = input.sellingPrice !== undefined || input.currency !== undefined;
     const currencyDefinition = priceChanged
       ? await this.requireCurrency(input.currency ?? oldState.currency)
@@ -240,6 +242,9 @@ export class SubscriptionsService {
     const { identifiers, ...subscriptionInput } = input;
     const data = {
       ...subscriptionInput,
+      serviceTypeId: typeChanged ? input.serviceTypeId : undefined,
+      serviceTypeNameSnapshot: typeChanged ? null : undefined,
+      servicePackageId: packageChanged ? input.servicePackageId : undefined,
       currency: currencyDefinition?.code ?? input.currency,
       currencyDefinitionCode: currencyDefinition?.code,
       exchangeRateToJod: currencyDefinition?.rateToJod,

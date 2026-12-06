@@ -49,7 +49,7 @@ export class DashboardService {
       this.prisma.customer.count({ where: { status: CustomerStatus.ACTIVE } }),
       this.prisma.subscription.count(),
       this.prisma.subscription.groupBy({
-        by: ['serviceTypeId'],
+        by: ['serviceTypeId', 'serviceTypeNameSnapshot'],
         where: { status: SubscriptionStatus.ACTIVE },
         _count: { _all: true },
       }),
@@ -94,7 +94,7 @@ export class DashboardService {
       this.prisma.technicalConnection.count({ where: { enabled: true } }),
     ]);
     const serviceTypes = await this.prisma.serviceType.findMany({
-      where: { id: { in: serviceGroups.map((group) => group.serviceTypeId) } },
+      where: { id: { in: serviceGroups.flatMap((group) => group.serviceTypeId ? [group.serviceTypeId] : []) } },
       select: { id: true, code: true, name: true },
     });
     const serviceTypeById = new Map(
@@ -112,7 +112,7 @@ export class DashboardService {
       awaitingLegacyReview,
       activeTechnicalConnections,
       subscriptionsByServiceType: serviceGroups.map((group) => ({
-        serviceType: serviceTypeById.get(group.serviceTypeId),
+        serviceType: group.serviceTypeId ? serviceTypeById.get(group.serviceTypeId) : { id: 'historical:' + (group.serviceTypeNameSnapshot ?? ''), code: '', name: group.serviceTypeNameSnapshot ?? 'Unclassified' },
         count: group._count._all,
       })),
       businessTimezone: this.businessTime.timezone,

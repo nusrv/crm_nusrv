@@ -20,14 +20,15 @@ interface PackageTerm {
 }
 interface ServicePackage {
   id: string;
-  serviceTypeId: string;
+  serviceTypeId: string | null;
   code: string;
   name: string;
   kind: string;
   description: string | null;
   specifications: Record<string, unknown> | null;
   active: boolean;
-  serviceType: ServiceType;
+  serviceType: ServiceType | null;
+  serviceTypeNameSnapshot?: string | null;
   terms: PackageTerm[];
   _count: { subscriptions: number };
 }
@@ -91,7 +92,7 @@ export function ServicePackagesManager() {
         method: editing ? 'PATCH' : 'POST',
         body: JSON.stringify({
           ...(editing ? {} : { code: value('code') }),
-          serviceTypeId: value('serviceTypeId'),
+          serviceTypeId: value('serviceTypeId') || undefined,
           name: value('name'),
           kind: value('kind'),
           description: value('description') || undefined,
@@ -102,7 +103,7 @@ export function ServicePackagesManager() {
       });
       setEditing(saved);
       saveState.markSaved();
-      setMessage('Package catalog entry saved and audited.');
+      setMessage('Package saved.');
       setError('');
       await load().catch(() => setError('Saved successfully, but the list could not be refreshed.'));
     } catch (cause) {
@@ -155,8 +156,8 @@ export function ServicePackagesManager() {
             {!editing && <Field label="Code" name="code" required />}
             <label className="field">
               <span>Service Type</span>
-              <select defaultValue={editing?.serviceTypeId ?? ''} name="serviceTypeId" required>
-                <option value="">Select…</option>
+              <select defaultValue={editing?.serviceTypeId ?? ''} name="serviceTypeId" required={!editing || Boolean(editing.serviceTypeId)}>
+                <option value="">{editing && !editing.serviceTypeId ? editing.serviceTypeNameSnapshot ?? "Historical service type" : "Select…"}</option>
                 {types
                   .filter((type) => type.active)
                   .map((type) => (
@@ -246,7 +247,7 @@ export function ServicePackagesManager() {
                       {item.code} · {item.kind}
                     </span>
                   </td>
-                  <td>{item.serviceType.name}</td>
+                  <td>{item.serviceType?.name ?? item.serviceTypeNameSnapshot ?? 'Unclassified'}</td>
                   <td>
                     {item.terms.length
                       ? item.terms

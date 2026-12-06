@@ -170,7 +170,7 @@ export class InvoicesService {
       periodStart,
       periodEnd,
       sourceSubscriptionId: subscription.id,
-      serviceTypeSnapshot: subscription.serviceType.name,
+      serviceTypeSnapshot: subscription.serviceType?.name ?? subscription.serviceTypeNameSnapshot,
       packageSnapshot: subscription.servicePackage?.name ?? subscription.packageNameSnapshot,
       serviceSnapshotText: subscription.name,
       identifiersSnapshotJson: subscription.identifiers.map((identifier) => ({

@@ -96,26 +96,18 @@ describe('QA2 expanded ADMIN local deletion', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'service_package.deleted' }), tx);
   });
 
-  it('preserves required service-type relationships instead of silently deleting subscriptions', async () => {
+  it('deletes a referenced service type while preserving subscription and package names', async () => {
     const tx = {
-      serviceType: { findUnique: query({ id: 't' }), delete: result() },
-      subscription: { count: query(1) }, servicePackage: { count: query(0) },
-    };
-    const { audit, prisma } = harness(tx);
-    const service = new ServiceTypesService(prisma as never, audit as never);
-    await expect(service.remove('t', actor)).rejects.toBeInstanceOf(ConflictException);
-    expect(tx.serviceType.delete).not.toHaveBeenCalled();
-  });
-
-  it('deletes an unreferenced service type', async () => {
-    const tx = {
-      serviceType: { findUnique: query({ id: 't' }), delete: result() },
-      subscription: { count: query(0) }, servicePackage: { count: query(0) },
+      $queryRaw: query([]), serviceType: { findUnique: query({ id: 't', name: 'Hosting' }), delete: result() },
+      subscription: { updateMany: result(2) }, servicePackage: { updateMany: result(3) },
     };
     const { audit, prisma } = harness(tx);
     const service = new ServiceTypesService(prisma as never, audit as never);
     await expect(service.remove('t', actor)).resolves.toEqual({ id: 't', deleted: true });
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'service_type.deleted' }), tx);
+    expect(tx.subscription.updateMany).toHaveBeenCalledWith({ where: { serviceTypeId: 't' }, data: { serviceTypeId: null, serviceTypeNameSnapshot: 'Hosting' } });
+    expect(tx.servicePackage.updateMany).toHaveBeenCalledWith({ where: { serviceTypeId: 't' }, data: { serviceTypeId: null, serviceTypeNameSnapshot: 'Hosting', active: false } });
+    expect(tx.serviceType.delete).toHaveBeenCalledWith({ where: { id: 't' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'service_type.deleted', metadata: { subscriptionsDetached: 2, packagesDisabled: 3 } }), tx);
   });
 
   it('protects base JOD and removes other currency definitions without changing contract denominations', async () => {

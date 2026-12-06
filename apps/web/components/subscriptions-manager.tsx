@@ -24,7 +24,8 @@ interface SubscriptionRow {
   supplierCost: string | null;
   status: string;
   customer: { nameEn: string | null; nameAr: string | null };
-  serviceType: { name: string };
+  serviceType: { name: string } | null;
+    serviceTypeNameSnapshot?: string | null;
   servicePackage: { name: string } | null;
   packageNameSnapshot: string | null;
   classificationStatus: string;
@@ -336,7 +337,7 @@ export function SubscriptionsManager() {
                   <td>{subscription.name}</td>
                   <td>{customerDisplayName(subscription.customer)}</td>
                   <td>
-                    {subscription.serviceType.name}
+                    {subscription.serviceType?.name ?? subscription.serviceTypeNameSnapshot ?? 'Unclassified'}
                     <br />
                     <span className="muted text-xs">
                       {subscription.packageNameSnapshot ??

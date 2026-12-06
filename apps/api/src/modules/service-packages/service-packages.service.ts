@@ -73,6 +73,7 @@ export class ServicePackagesService {
   async update(id: string, input: UpdateServicePackageDto, context: MutationContext) {
     const oldState = await this.findOne(id);
     if (input.serviceTypeId) await this.requireServiceType(input.serviceTypeId);
+    if (input.active && !input.serviceTypeId && !oldState.serviceTypeId) throw new BadRequestException('Select a service type before activating this package.');
     if (input.terms) this.validateTerms(input.terms);
     const { terms, serviceTypeId, ...data } = input;
     try {
@@ -86,6 +87,7 @@ export class ServicePackagesService {
             ...data,
             specifications: data.specifications as Prisma.InputJsonValue | undefined,
             serviceType: serviceTypeId ? { connect: { id: serviceTypeId } } : undefined,
+            serviceTypeNameSnapshot: serviceTypeId ? null : undefined,
             terms: terms ? { create: terms } : undefined,
           },
           include: includePackage,

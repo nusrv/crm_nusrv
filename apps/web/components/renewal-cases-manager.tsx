@@ -49,7 +49,8 @@ interface RenewalCase {
       nameAr: string | null;
       billingEntity: { name: string };
     };
-    serviceType: { name: string };
+    serviceType: { name: string } | null;
+    serviceTypeNameSnapshot?: string | null;
     servicePackage: { name: string } | null;
   };
   holds: RenewalHold[];
@@ -589,7 +590,7 @@ export function RenewalCasesManager() {
                     <p className="text-xs text-[var(--muted)]">{subscription.name}</p>
                   </td>
                   <td>
-                    {subscription.serviceType.name}
+                    {subscription.serviceType?.name ?? subscription.serviceTypeNameSnapshot ?? 'Unclassified'}
                     <p className="text-xs text-[var(--muted)]">
                       {subscription.packageNameSnapshot ??
                         subscription.servicePackage?.name ??

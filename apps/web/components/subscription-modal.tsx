@@ -23,7 +23,7 @@ interface ServiceTypeOption {
 }
 interface PackageOption {
   id: string;
-  serviceTypeId: string;
+  serviceTypeId: string | null;
   code: string;
   name: string;
   kind: string;
@@ -55,7 +55,7 @@ interface Mapping {
 interface Subscription {
   id: string;
   customerId: string;
-  serviceTypeId: string;
+  serviceTypeId: string | null;
   servicePackageId: string | null;
   subscriptionCode: string;
   name: string;
@@ -78,7 +78,8 @@ interface Subscription {
   status: string;
   notes: string | null;
   customer: CustomerComboboxOption;
-  serviceType: ServiceTypeOption;
+  serviceType: ServiceTypeOption | null;
+  serviceTypeNameSnapshot?: string | null;
   servicePackage: PackageOption | null;
   packageNameSnapshot: string | null;
   classificationStatus: string;
@@ -240,8 +241,8 @@ export function SubscriptionModal({
     }
 
     const body: Record<string, unknown> = {
-      serviceTypeId: value('serviceTypeId'),
-      servicePackageId: value('servicePackageId') || undefined,
+      serviceTypeId: value('serviceTypeId') || undefined,
+      servicePackageId: value('servicePackageId') || (editing ? null : undefined),
       name: value('name'),
       description: value('description') || undefined,
       billingFrequency: value('billingFrequency'),
@@ -263,6 +264,8 @@ export function SubscriptionModal({
       notes: value('notes') || undefined,
     };
 
+    if (editing && (value('serviceTypeId') || null) === editing.serviceTypeId) delete body.serviceTypeId;
+    if (editing && (value('servicePackageId') || null) === editing.servicePackageId) delete body.servicePackageId;
     if (editing && value('currency') === editing.currency && Number(value('sellingPrice')) === Number(editing.sellingPrice)) {
       // An unrelated edit must not refresh historical rates or require a deleted currency.
       delete body.currency;
@@ -466,10 +469,10 @@ export function SubscriptionModal({
               )}
               <label className="field">
                 <span>Service Type</span>
-                <select defaultValue={editing?.serviceTypeId ?? ''} name="serviceTypeId" required>
-                  <option value="">Select…</option>
+                <select defaultValue={editing?.serviceTypeId ?? ''} name="serviceTypeId" required={!editing || Boolean(editing.serviceTypeId)}>
+                  <option value="">{editing && !editing.serviceTypeId ? editing.serviceTypeNameSnapshot ?? "Historical service type" : "Select…"}</option>
                   {types
-                    .filter((type) => type.active)
+                    .filter((type) => type.active || type.id === editing?.serviceTypeId)
                     .map((type) => (
                       <option key={type.id} value={type.id}>
                         {type.name}
@@ -481,9 +484,9 @@ export function SubscriptionModal({
                 <span>Package</span>
                 <select defaultValue={editing?.servicePackageId ?? ''} name="servicePackageId">
                   <option value="">Unclassified</option>
-                  {packages
-                    .filter((item) => !editing || item.serviceTypeId === editing.serviceTypeId)
-                    .map((item) => (
+                  {editing?.servicePackage && !packages.some(item => item.id === editing.servicePackageId) &&
+                    <option value={editing.servicePackage.id}>{editing.servicePackage.name} — historical</option>}
+                  {packages.map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.name} · {item.kind}
                       </option>

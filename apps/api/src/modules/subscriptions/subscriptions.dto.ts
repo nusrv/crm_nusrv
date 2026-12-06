@@ -171,7 +171,7 @@ export class CreateSubscriptionDto {
 export class UpdateSubscriptionDto {
   @IsOptional()
   @IsUUID()
-  servicePackageId?: string;
+  servicePackageId?: string | null;
 
   // Customer is intentionally NOT editable here: the Subscription Code encodes the owning
   // Customer's code (`<CUSTOMER_CODE>-S01`), so reassigning a subscription to a different customer

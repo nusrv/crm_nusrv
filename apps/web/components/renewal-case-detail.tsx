@@ -63,7 +63,8 @@ interface RenewalCaseDetailData {
     sellingPrice: string;
     currency: string;
     packageNameSnapshot: string | null;
-    serviceType: { name: string };
+    serviceType: { name: string } | null;
+    serviceTypeNameSnapshot?: string | null;
     servicePackage: { name: string } | null;
     customer: {
       id: string;
@@ -293,7 +294,7 @@ function RenewalCaseBody({
             <span className="muted">Name:</span> {detail.subscription.name}
           </p>
           <p>
-            <span className="muted">Service Type:</span> {detail.subscription.serviceType.name}
+            <span className="muted">Service Type:</span> {detail.subscription.serviceType?.name ?? detail.subscription.serviceTypeNameSnapshot ?? 'Unclassified'}
           </p>
           <p>
             <span className="muted">Package:</span>{' '}

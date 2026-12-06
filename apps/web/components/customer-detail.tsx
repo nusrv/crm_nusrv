@@ -52,7 +52,8 @@ interface Customer {
     name: string;
     renewalDate: string;
     status: string;
-    serviceType: { name: string };
+    serviceType: { name: string } | null;
+    serviceTypeNameSnapshot?: string | null;
   }>;
 }
 
@@ -334,7 +335,7 @@ export function CustomerDetail() {
                 type="button"
               >
                 <strong>{subscription.subscriptionCode}</strong> · {subscription.name} ·{' '}
-                {subscription.serviceType.name} · {workspaceStatus(subscription.status)} · renews{' '}
+                {subscription.serviceType?.name ?? subscription.serviceTypeNameSnapshot ?? 'Unclassified'} · {workspaceStatus(subscription.status)} · renews{' '}
                 {subscription.renewalDate.slice(0, 10)}
               </button>
             ))

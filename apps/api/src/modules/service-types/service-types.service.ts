@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service';
 import type { MutationContext } from '../../common/mutation-context';
 import { throwMappedPrismaError } from '../../common/prisma-errors';
@@ -83,19 +83,20 @@ export class ServiceTypesService {
   async remove(id: string, context: MutationContext) {
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM service_types WHERE id = ${id} FOR UPDATE`;
         const record = await tx.serviceType.findUnique({ where: { id } });
         if (!record) throw new NotFoundException('Service type not found.');
-        // A required service-type FK cannot be detached without changing the subscription.
-        if (await tx.subscription.count({ where: { serviceTypeId: id } })) {
-          throw new ConflictException('Reassign subscriptions to another service type before deleting this type.');
-        }
-        if (await tx.servicePackage.count({ where: { serviceTypeId: id } })) {
-          throw new ConflictException('Reassign or delete the packages using this service type first.');
-        }
+        // Retain subscription contracts and package catalog history. Detached packages
+        // are unavailable for new selection until an ADMIN explicitly assigns a type.
+        const subscriptions = await tx.subscription.updateMany({ where: { serviceTypeId: id },
+          data: { serviceTypeId: null, serviceTypeNameSnapshot: record.name } });
+        const packages = await tx.servicePackage.updateMany({ where: { serviceTypeId: id },
+          data: { serviceTypeId: null, serviceTypeNameSnapshot: record.name, active: false } });
         await tx.serviceType.delete({ where: { id } });
         await this.audit.record({
           actorType: ActorType.USER, actorId: context.actorId, eventKey: 'service_type.deleted',
           subjectType: 'ServiceType', subjectId: id, oldState: record, newState: { deleted: true },
+          metadata: { subscriptionsDetached: subscriptions.count, packagesDisabled: packages.count },
           ipAddress: context.ipAddress,
         }, tx);
         return { id, deleted: true };

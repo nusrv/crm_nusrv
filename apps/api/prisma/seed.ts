@@ -33,7 +33,13 @@ async function main(): Promise<void> {
       });
     }
 
+    const deletedCatalog = await tx.auditEvent.findMany({ where: { eventKey: { in: ['service_type.deleted', 'service_package.deleted', 'currency.deleted'] } }, select: { eventKey: true, oldState: true, subjectId: true } });
+    const deletedCatalogCodes = new Set(deletedCatalog.flatMap(event => {
+      const state = event.oldState;
+      return state && typeof state === 'object' && !Array.isArray(state) && typeof state.code === 'string' ? [event.eventKey + ':' + state.code] : [];
+    }));
     for (const serviceType of serviceTypeSeeds) {
+      if (deletedCatalogCodes.has('service_type.deleted:' + serviceType.code)) continue;
       await tx.serviceType.upsert({
         where: { code: serviceType.code },
         update: { name: serviceType.name, active: true },
@@ -44,6 +50,7 @@ async function main(): Promise<void> {
     const serviceTypes = await tx.serviceType.findMany({ select: { id: true, code: true } });
     const serviceTypeIds = new Map(serviceTypes.map((type) => [type.code, type.id]));
     for (const packageSeed of packageCatalogSeeds) {
+      if (deletedCatalogCodes.has('service_package.deleted:' + packageSeed.code) || deletedCatalogCodes.has('service_type.deleted:' + packageSeed.serviceTypeCode)) continue;
       const serviceTypeId = serviceTypeIds.get(packageSeed.serviceTypeCode);
       if (!serviceTypeId) throw new Error(`Missing service type ${packageSeed.serviceTypeCode}.`);
       const { terms } = packageSeed;
@@ -61,6 +68,7 @@ async function main(): Promise<void> {
         create: { ...catalogData, serviceTypeId },
       });
       for (const term of terms) {
+        if (deletedCatalogCodes.has('currency.deleted:' + term.currency)) continue;
         await tx.servicePackageTerm.upsert({
           where: {
             servicePackageId_termMonths_currency: {

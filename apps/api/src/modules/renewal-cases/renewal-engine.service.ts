@@ -655,7 +655,7 @@ export class RenewalEngineService {
       customerCompany: customerDisplayName(subscription.customer),
       customerContact: subscription.customer.contactName ?? customerDisplayName(subscription.customer),
       subscriptionName: subscription.name,
-      serviceType: subscription.serviceType.name,
+      serviceType: subscription.serviceType?.name ?? subscription.serviceTypeNameSnapshot ?? subscription.name,
       renewalDate: this.businessTime.databaseDateKey(subscription.renewalDate),
       serviceDescription: subscription.description ?? subscription.name,
       renewalAmount: subscription.sellingPrice.toFixed(3),
