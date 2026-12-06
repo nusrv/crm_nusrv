@@ -9,10 +9,10 @@ import type { CommunicationOutbox, Prisma, RenewalCase } from '../../generated/p
 import { ActorType } from '../../generated/prisma/enums';
 import { CustomerEmailResolutionService } from '../customers/customer-email-resolution.service';
 import { hasRecordedSmtpAcceptance, resendAuthorizationSchema } from '../mail/outbound-resend-policy';
-import { renewalRecipients, type RenewalRecipient } from './renewal-mail-recipient';
+import { renewalRecipients, renewalRecipientName, type RenewalRecipient } from './renewal-mail-recipient';
 import { isReminderEligible } from './renewal-policy';
 
-const caseInclude = { subscription: { include: { customer: true, identifiers: { where: { active: true } } } } } as const;
+const caseInclude = { subscription: { include: { customer: true, serviceType: { select: { name: true } }, servicePackage: { select: { name: true } }, identifiers: { where: { active: true } } } } } as const;
 const reviewable = ['UPCOMING', 'REMINDER_CYCLE', 'AWAITING_CUSTOMER', 'HUMAN_REVIEW'] as const;
 type Purpose = 'REMINDER' | 'CLARIFICATION';
 const sendSchema = z.object({
@@ -54,15 +54,26 @@ export class ManualRenewalService {
       throw new ConflictException('The subscription and customer must be active to prepare a renewal message.');
     }
     const { options, defaultRecipient } = await renewalRecipients(this.prisma, this.emails, sub.customerId);
-    const recipientName = defaultRecipient?.name || sub.customer.contactName || sub.customer.nameEn || sub.customer.nameAr || 'Customer';
+    const recipientName = renewalRecipientName(defaultRecipient);
     const reference = readableRenewalReference(id, row.dueDate);
     const identifiers = sub.identifiers.map((item) => item.value).join(', ');
+    const packageName = sub.packageNameSnapshot?.trim() || sub.servicePackage?.name;
+    const details = [
+      `Subscription: ${sub.name}`,
+      sub.serviceType?.name ? `Service: ${sub.serviceType.name}` : null,
+      packageName && packageName !== sub.name ? `Package: ${packageName}` : null,
+      identifiers ? `Service identifiers: ${identifiers}` : null,
+      sub.description?.trim() ? `Description: ${sub.description.trim()}` : null,
+      `Renewal due: ${row.dueDate.toISOString().slice(0, 10)}`,
+      `Renewal term: ${sub.renewalIntervalMonths == null ? 'Not configured' : `${sub.renewalIntervalMonths} months`}`,
+      `Amount: ${sub.sellingPrice.toString()} ${sub.currency}`,
+    ].filter((line): line is string => line !== null).join('\n');
     const subject = purpose === 'CLARIFICATION'
       ? `[${reference}] Renewal clarification — ${sub.name}`
       : `[${reference}] Renewal confirmation — ${sub.name}`;
     const body = purpose === 'CLARIFICATION'
       ? ''
-      : `Dear ${recipientName},\n\nPlease confirm renewal of ${sub.name}${identifiers ? ' (' + identifiers + ')' : ''}.\nRenewal due: ${row.dueDate.toISOString().slice(0, 10)}\nRenewal term: ${sub.renewalIntervalMonths ?? 'Not configured'} months\nAmount: ${sub.sellingPrice.toString()} ${sub.currency}\n\nPlease reply to confirm renewal or let us know if you need clarification.\n\nReference: ${reference}`;
+      : `Dear ${recipientName},\n\nPlease confirm the renewal of the following subscription:\n\n${details}\n\nPlease reply to confirm renewal or let us know if you need clarification.\n\nReference: ${reference}`;
     return {
       communicationRevision: row.communicationRevision, purpose, options, recipient: defaultRecipient?.email ?? null, recipientContactId: defaultRecipient?.contactId ?? null,
       recipientName, reference, subject, body, customerId: sub.customerId,
@@ -203,7 +214,7 @@ export class ManualRenewalService {
 
   private async validateRecipient(tx: Prisma.TransactionClient, customerId: string, contactId: string | null | undefined, email: string) {
     const { defaultRecipient, options } = await renewalRecipients(tx, this.emails, customerId);
-    const selected = contactId === undefined ? defaultRecipient : options.find((entry) => entry.contactId === contactId);
+    const selected = contactId === undefined ? defaultRecipient : options.find((entry) => entry.contactId === contactId && entry.email === email);
     if (!selected || selected.email !== email)
       throw new BadRequestException('The selected address is no longer registered for this customer.');
     return selected;
