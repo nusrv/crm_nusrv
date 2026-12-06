@@ -11,6 +11,7 @@ import { CustomerEmailResolutionService } from '../customers/customer-email-reso
 import { hasRecordedSmtpAcceptance, resendAuthorizationSchema } from '../mail/outbound-resend-policy';
 import { renewalRecipients, renewalRecipientName, type RenewalRecipient } from './renewal-mail-recipient';
 import { isReminderEligible } from './renewal-policy';
+import { customerPackageDetails, customerServiceIdentifiers } from './reminder-package-details';
 import { reminderCcSchema, canonicalCcAddresses, storedCcAddresses, ccAddressesRegistered } from './reminder-cc';
 
 const caseInclude = { subscription: { include: { customer: true, serviceType: { select: { name: true } }, servicePackage: { select: { name: true } }, identifiers: { where: { active: true } } } } } as const;
@@ -58,13 +59,14 @@ export class ManualRenewalService {
     const { options, defaultRecipient } = await renewalRecipients(this.prisma, this.emails, sub.customerId);
     const recipientName = renewalRecipientName(defaultRecipient);
     const reference = readableRenewalReference(id, row.dueDate);
-    const identifiers = sub.identifiers.map((item) => item.value).join(', ');
+    const identifiers = customerServiceIdentifiers(sub.identifiers);
     const packageName = sub.packageNameSnapshot?.trim() || sub.servicePackage?.name;
     const details = [
       `Subscription: ${sub.name}`,
       sub.serviceType?.name ? `Service: ${sub.serviceType.name}` : null,
       packageName && packageName !== sub.name ? `Package: ${packageName}` : null,
-      identifiers ? `Service identifiers: ${identifiers}` : null,
+      ...identifiers,
+      ...customerPackageDetails(sub.packageSpecificationsSnapshot),
       sub.description?.trim() ? `Description: ${sub.description.trim()}` : null,
       `Renewal due: ${row.dueDate.toISOString().slice(0, 10)}`,
       `Renewal term: ${sub.renewalIntervalMonths == null ? 'Not configured' : `${sub.renewalIntervalMonths} months`}`,
