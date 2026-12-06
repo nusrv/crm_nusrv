@@ -89,16 +89,18 @@ export class CurrenciesService {
       return await this.prisma.$transaction(async (tx) => {
         const record = await tx.currency.findUnique({ where: { code: normalizedCode } });
         if (!record) throw new NotFoundException('Currency not found.');
-        if (await tx.subscription.count({ where: { currency: normalizedCode } })) {
-          throw new ConflictException('This currency is used by subscriptions. Preserve their original contract amounts.');
-        }
-        if (await tx.servicePackageTerm.count({ where: { currency: normalizedCode } })) {
-          throw new ConflictException('Remove or replace package prices using this currency first.');
-        }
+        // The contract denomination and saved exchange-rate snapshots are independent
+        // of the current definition. The nullable FK is cleared by ON DELETE SET NULL.
+        // Keep historical package prices, but prevent their future selection.
+        const disabledTerms = await tx.servicePackageTerm.updateMany({
+          where: { currency: normalizedCode, active: true },
+          data: { active: false },
+        });
         await tx.currency.delete({ where: { code: normalizedCode } });
         await this.audit.record({
           actorType: ActorType.USER, actorId: context.actorId, eventKey: 'currency.deleted',
           subjectType: 'Currency', subjectId: normalizedCode, oldState: record, newState: { deleted: true },
+          metadata: { packageTermsDisabled: disabledTerms.count },
           ipAddress: context.ipAddress,
         }, tx);
         return { code: normalizedCode, deleted: true };

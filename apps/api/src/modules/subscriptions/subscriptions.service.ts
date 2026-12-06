@@ -116,6 +116,8 @@ export class SubscriptionsService {
         const subscription = await tx.subscription.create({
           data: {
             ...subscriptionInput,
+            currency: currencyDefinition.code,
+            currencyDefinitionCode: currencyDefinition.code,
             subscriptionCode,
             exchangeRateToJod: currencyDefinition.rateToJod,
             sellingPriceJod: currencyDefinition
@@ -238,6 +240,8 @@ export class SubscriptionsService {
     const { identifiers, ...subscriptionInput } = input;
     const data = {
       ...subscriptionInput,
+      currency: currencyDefinition?.code ?? input.currency,
+      currencyDefinitionCode: currencyDefinition?.code,
       exchangeRateToJod: currencyDefinition?.rateToJod,
       sellingPriceJod: currencyDefinition?.rateToJod?.mul(sellingPrice).toDecimalPlaces(3),
       exchangeRateEffectiveDate: currencyDefinition?.effectiveDate,
@@ -360,14 +364,14 @@ export class SubscriptionsService {
           mul(value: string): { toDecimalPlaces(decimalPlaces: number): unknown };
         } | null;
         effectiveDate: Date | null;
-      };
+      } | null;
     },
   >(subscription: T) {
-    const currentRate = subscription.currencyDefinition.rateToJod;
+    const currentRate = subscription.currencyDefinition?.rateToJod ?? null;
     return {
       ...subscription,
       currentExchangeRateToJod: currentRate,
-      currentExchangeRateEffectiveDate: subscription.currencyDefinition.effectiveDate,
+      currentExchangeRateEffectiveDate: subscription.currencyDefinition?.effectiveDate ?? null,
       currentSellingPriceJod: currentRate
         ? currentRate.mul(subscription.sellingPrice.toString()).toDecimalPlaces(3)
         : null,

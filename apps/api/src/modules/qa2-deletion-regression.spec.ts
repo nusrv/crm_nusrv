@@ -118,22 +118,23 @@ describe('QA2 expanded ADMIN local deletion', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'service_type.deleted' }), tx);
   });
 
-  it('protects the base currency and original subscription denominations', async () => {
+  it('protects base JOD and removes other currency definitions without changing contract denominations', async () => {
     const tx = {
       currency: { findUnique: query({ code: 'USD' }), delete: result() },
-      subscription: { count: query(1) }, servicePackageTerm: { count: query(0) },
+      servicePackageTerm: { updateMany: result(2) },
     };
     const { audit, prisma } = harness(tx);
     const service = new CurrenciesService(prisma as never, audit as never);
     await expect(service.remove('jod', actor)).rejects.toBeInstanceOf(ConflictException);
-    await expect(service.remove('USD', actor)).rejects.toBeInstanceOf(ConflictException);
-    expect(tx.currency.delete).not.toHaveBeenCalled();
+    await expect(service.remove('USD', actor)).resolves.toEqual({ code: 'USD', deleted: true });
+    expect(tx.currency.delete).toHaveBeenCalledWith({ where: { code: 'USD' } });
+    expect(tx.servicePackageTerm.updateMany).toHaveBeenCalledWith({ where: { currency: 'USD', active: true }, data: { active: false } });
   });
 
   it('deletes an unused currency and audits the normalized code', async () => {
     const tx = {
       currency: { findUnique: query({ code: 'USD' }), delete: result() },
-      subscription: { count: query(0) }, servicePackageTerm: { count: query(0) },
+      servicePackageTerm: { updateMany: result(0) },
     };
     const { audit, prisma } = harness(tx);
     const service = new CurrenciesService(prisma as never, audit as never);

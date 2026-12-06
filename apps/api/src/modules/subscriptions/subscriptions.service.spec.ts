@@ -592,3 +592,13 @@ describe('SubscriptionsService.remove', () => {
     );
   });
 });
+
+
+describe('SubscriptionsService historical currency', () => {
+  it('returns saved contract values and no live equivalent after currency definition deletion', async () => {
+    const stored = { id: 's', currency: 'USD', sellingPrice: '100.000', sellingPriceJod: '71.000', currencyDefinition: null };
+    const prisma = { subscription: { findUnique: jest.fn(() => Promise.resolve(stored)) } };
+    const service = new SubscriptionsService(prisma as never, {} as never, {} as never);
+    await expect(service.findOne('s')).resolves.toEqual({ ...stored, currentExchangeRateToJod: null, currentExchangeRateEffectiveDate: null, currentSellingPriceJod: null });
+  });
+});

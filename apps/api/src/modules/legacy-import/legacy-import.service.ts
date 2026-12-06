@@ -1142,6 +1142,8 @@ export class LegacyImportService {
         const subscription = await tx.subscription.create({
           data: {
             ...liveSubscriptionInput,
+            currency: currencyDefinition.code,
+            currencyDefinitionCode: currencyDefinition.code,
             exchangeRateToJod: currencyDefinition.rateToJod,
             sellingPriceJod: currencyDefinition.rateToJod
               .mul(subscriptionInput.sellingPrice)

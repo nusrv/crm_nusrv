@@ -263,6 +263,12 @@ export function SubscriptionModal({
       notes: value('notes') || undefined,
     };
 
+    if (editing && value('currency') === editing.currency && Number(value('sellingPrice')) === Number(editing.sellingPrice)) {
+      // An unrelated edit must not refresh historical rates or require a deleted currency.
+      delete body.currency;
+      delete body.sellingPrice;
+    }
+
     if (!editing) {
       // Create: Customer Code is server-generated from whichever real Customer id is used here —
       // the locked customer's id when opened from Customer Details, or the combobox selection.
@@ -599,6 +605,9 @@ export function SubscriptionModal({
               <label className="field">
                 <span>Original currency</span>
                 <select defaultValue={editing?.currency ?? 'JOD'} name="currency" required>
+                  {editing && !currencies.some((currency) => currency.code === editing.currency) && (
+                    <option value={editing.currency}>{editing.currency} — historical (rate unavailable)</option>
+                  )}
                   {currencies.map((currency) => (
                     <option key={currency.code} value={currency.code}>
                       {currency.code} — {currency.name}

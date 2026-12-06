@@ -515,6 +515,7 @@ model Subscription {
   supplierCost                  Decimal?                      @map("supplier_cost") @db.Decimal(14, 3)
   sellingPrice                  Decimal                       @map("selling_price") @db.Decimal(14, 3)
   currency                      String                        @db.VarChar(3)
+  currencyDefinitionCode        String?                       @map("currency_definition_code") @db.VarChar(3)
   exchangeRateToJod             Decimal?                      @map("exchange_rate_to_jod") @db.Decimal(18, 9)
   sellingPriceJod               Decimal?                      @map("selling_price_jod") @db.Decimal(14, 3)
   exchangeRateEffectiveDate     DateTime?                     @map("exchange_rate_effective_date") @db.Date
@@ -535,7 +536,7 @@ model Subscription {
   createdAt                     DateTime                      @default(now()) @map("created_at")
   updatedAt                     DateTime                      @updatedAt @map("updated_at")
   customer                      Customer                      @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  currencyDefinition            Currency                      @relation(fields: [currency], references: [code], onDelete: Restrict, onUpdate: Cascade)
+  currencyDefinition            Currency?                     @relation(fields: [currencyDefinitionCode], references: [code], onDelete: SetNull, onUpdate: Restrict)
   serviceType                   ServiceType                   @relation(fields: [serviceTypeId], references: [id], onDelete: Restrict)
   servicePackage                ServicePackage?               @relation(fields: [servicePackageId], references: [id], onDelete: Restrict)
   identifiers                   SubscriptionIdentifier[]
@@ -547,6 +548,8 @@ model Subscription {
   invoiceLines                  InvoiceLine[]                 @relation("InvoiceLineSourceSubscription")
 
   @@index([customerId])
+  @@index([currency], map: "subscriptions_currency_fkey")
+  @@index([currencyDefinitionCode], map: "subscriptions_currency_definition_code_idx")
   @@index([serviceTypeId])
   @@index([servicePackageId])
   @@index([renewalDate, status])
