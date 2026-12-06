@@ -363,30 +363,9 @@ export class CustomersService {
       });
       if (!customer) throw new NotFoundException('Customer not found.');
 
-      const invoiceCount = await tx.invoice.count({ where: { customerId: id } });
-      if (invoiceCount > 0) {
-        throw new BadRequestException(
-          'Cannot delete a customer with invoice history. Financial records must be retained.',
-        );
-      }
-
       const subscriptionIds = (
         await tx.subscription.findMany({ where: { customerId: id }, select: { id: true } })
       ).map((s) => s.id);
-
-      const activeRenewalCases = subscriptionIds.length
-        ? await tx.renewalCase.count({
-            where: {
-              subscriptionId: { in: subscriptionIds },
-              status: { notIn: ['CLOSED', 'ERROR'] },
-            },
-          })
-        : 0;
-      if (activeRenewalCases > 0) {
-        throw new BadRequestException(
-          'Cannot delete a customer with active renewal cases. Close or cancel them first.',
-        );
-      }
 
       const renewalCaseIds = (
         await tx.renewalCase.findMany({
@@ -394,6 +373,21 @@ export class CustomersService {
           select: { id: true },
         })
       ).map((r) => r.id);
+
+      // Invoice snapshots are independent documents. Disconnect deleted records without
+      // implicitly deleting invoices the administrator did not select.
+      await tx.invoice.updateMany({ where: { customerId: id }, data: { customerId: null, revision: { increment: 1 } } });
+      await tx.invoice.updateMany({
+        where: { sourceRenewalCaseId: { in: renewalCaseIds } },
+        data: { sourceRenewalCaseId: null, renewalOfficialKey: null, revision: { increment: 1 } },
+      });
+      await tx.invoice.updateMany({
+        where: { sourceSubscriptionId: { in: subscriptionIds } },
+        data: { sourceSubscriptionId: null, activeDraftKey: null, revision: { increment: 1 } },
+      });
+      await tx.invoiceLine.updateMany({
+        where: { sourceSubscriptionId: { in: subscriptionIds } }, data: { sourceSubscriptionId: null },
+      });
 
       await tx.communicationOutbox.deleteMany({ where: { renewalCaseId: { in: renewalCaseIds } } });
       await tx.renewalEvaluationDecision.deleteMany({

@@ -1,58 +1,31 @@
 import { jest } from '@jest/globals';
-import { BadRequestException } from '@nestjs/common';
 import { CustomersService } from '../customers/customers.service';
-import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 
-describe('invoice financial-record retention', () => {
-  it('blocks Customer deletion before any dependent row is removed when invoice history exists', async () => {
+describe('customer deletion with independent financial documents', () => {
+  it('deletes the customer and subscriptions without a status gate, preserving detached invoice snapshots', async () => {
+    const updateMany = jest.fn(() => Promise.resolve({ count: 1 }));
+    const deleteMany = jest.fn(() => Promise.resolve({ count: 1 }));
     const tx = {
-      customer: {
-        findUnique: jest.fn(() =>
-          Promise.resolve({
-            id: 'customer-1',
-            customerCode: 'NS0001',
-            nameEn: 'Customer',
-            nameAr: null,
-          }),
-        ),
-      },
-      invoice: { count: jest.fn(() => Promise.resolve(1)) },
-      subscription: { deleteMany: jest.fn() },
+      customer: { findUnique: jest.fn(() => Promise.resolve({ id: 'customer-1', customerCode: 'NS0001', nameEn: 'Customer', nameAr: null })), delete: deleteMany },
+      subscription: { findMany: jest.fn(() => Promise.resolve([{ id: 'sub-1' }])), deleteMany },
+      renewalCase: { findMany: jest.fn(() => Promise.resolve([{ id: 'case-1' }])), deleteMany },
+      invoice: { updateMany }, invoiceLine: { updateMany },
+      communicationOutbox: { deleteMany }, renewalEvaluationDecision: { deleteMany }, renewalHold: { deleteMany },
+      legacyImportSubscriptionLink: { deleteMany }, subscriptionIdentifier: { deleteMany }, subscriptionConnection: { deleteMany },
+      customerContact: { deleteMany }, customerEmailAddress: { deleteMany }, customerPhoneNumber: { deleteMany },
+      legacyImportRow: { updateMany },
     };
-    const prisma = {
-      $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
-    };
-    const service = new CustomersService(prisma as never, {} as never, {} as never, {} as never);
-
-    await expect(
-      service.deleteCustomer('customer-1', { actorId: 'user-1' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
-    expect(tx.subscription.deleteMany).not.toHaveBeenCalled();
-  });
-
-  it('blocks Subscription deletion before any dependent row is removed when invoice history exists', async () => {
-    const tx = {
-      subscription: {
-        findUnique: jest.fn(() =>
-          Promise.resolve({
-            id: 'subscription-1',
-            subscriptionCode: 'NS0001-S01',
-            name: 'Hosting',
-            customerId: 'customer-1',
-          }),
-        ),
-        delete: jest.fn(),
-      },
-      invoice: { count: jest.fn(() => Promise.resolve(1)) },
-    };
-    const prisma = {
-      $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
-    };
-    const service = new SubscriptionsService(prisma as never, {} as never, {} as never);
-
-    await expect(service.remove('subscription-1', { actorId: 'user-1' })).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
-    expect(tx.subscription.delete).not.toHaveBeenCalled();
+    const audit = { record: jest.fn(() => Promise.resolve(undefined)) };
+    const service = new CustomersService({ $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) } as never, audit as never, {} as never, {} as never);
+    await expect(service.deleteCustomer('customer-1', { actorId: 'admin-1' })).resolves.toEqual({ id: 'customer-1', deleted: true, deletedSubscriptions: 1 });
+    expect(tx.invoice.updateMany).toHaveBeenCalledWith({
+      where: { customerId: 'customer-1' }, data: { customerId: null, revision: { increment: 1 } },
+    });
+    expect(tx.invoice.updateMany).toHaveBeenCalledWith({
+      where: { sourceRenewalCaseId: { in: ['case-1'] } },
+      data: { sourceRenewalCaseId: null, renewalOfficialKey: null, revision: { increment: 1 } },
+    });
+    expect(tx.customer.delete).toHaveBeenCalledWith({ where: { id: 'customer-1' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'customer.deleted' }), tx);
   });
 });

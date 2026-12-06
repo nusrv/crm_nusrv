@@ -495,7 +495,7 @@ describe('SubscriptionsService.update Renewal Date handling', () => {
 });
 
 describe('SubscriptionsService.remove', () => {
-  function harness(renewalCaseCount: number) {
+  function harness() {
     const subscription = {
       id: 'subscription-id',
       subscriptionCode: 'FF0001-S01',
@@ -507,9 +507,9 @@ describe('SubscriptionsService.remove', () => {
         findUnique: jest.fn(() => Promise.resolve(subscription)),
         delete: jest.fn(() => Promise.resolve(subscription)),
       },
-      invoice: { count: jest.fn(() => Promise.resolve(0)) },
+      invoice: { updateMany: jest.fn(() => Promise.resolve({ count: 1 })) },
+      invoiceLine: { updateMany: jest.fn(() => Promise.resolve({ count: 1 })) },
       renewalCase: {
-        count: jest.fn(() => Promise.resolve(renewalCaseCount)),
         findMany: jest.fn(() => Promise.resolve([{ id: 'case-1' }, { id: 'case-2' }])),
         deleteMany: jest.fn(() => Promise.resolve({ count: 2 })),
       },
@@ -529,7 +529,7 @@ describe('SubscriptionsService.remove', () => {
   }
 
   it('cascades every dependent row in order, deletes the subscription, and audits it', async () => {
-    const { service, tx, audit } = harness(0);
+    const { service, tx, audit } = harness();
 
     const result = await service.remove('subscription-id', { actorId: 'actor-id' });
 
@@ -569,13 +569,16 @@ describe('SubscriptionsService.remove', () => {
     );
   });
 
-  it('refuses to delete a subscription with an active (non-terminal) Renewal Case', async () => {
-    const { service, tx } = harness(1);
-
-    await expect(service.remove('subscription-id', { actorId: 'actor-id' })).rejects.toThrow(
-      'Cannot delete a subscription with active renewal cases. Close or cancel them first.',
-    );
-    expect(tx.subscription.delete).not.toHaveBeenCalled();
+  it('deletes regardless of renewal status and detaches independent invoice records', async () => {
+    const { service, tx } = harness();
+    await expect(service.remove('subscription-id', { actorId: 'actor-id' })).resolves.toEqual({ id: 'subscription-id', deleted: true });
+    expect(tx.invoice.updateMany).toHaveBeenCalledWith({
+      where: { sourceSubscriptionId: 'subscription-id' },
+      data: { sourceSubscriptionId: null, activeDraftKey: null, revision: { increment: 1 } },
+    });
+    expect(tx.invoiceLine.updateMany).toHaveBeenCalledWith({
+      where: { sourceSubscriptionId: 'subscription-id' }, data: { sourceSubscriptionId: null },
+    });
   });
 
   it('throws NotFoundException for a subscription that does not exist', async () => {

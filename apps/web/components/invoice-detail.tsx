@@ -265,7 +265,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
       <PageHeading
         eyebrow="Manual invoice recording"
         title={invoice.internalReference}
-        description={`${workspaceStatus(invoice.status)} · ${invoice.customerCodeSnapshot} · ${invoice.sourceSubscription?.name ?? 'Independent invoice'}`}
+        subtitle={`${workspaceStatus(invoice.status)} · ${invoice.customerCodeSnapshot} · ${invoice.sourceSubscription?.name ?? 'Independent invoice'}`}
         actions={
           <div className="no-print flex gap-2">
             <Link className="button-secondary" href="/dashboard/invoices">

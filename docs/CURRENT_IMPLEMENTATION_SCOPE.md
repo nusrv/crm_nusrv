@@ -686,7 +686,7 @@ Draft invoice:
 
 \- may be printed/exported
 
-\- clearly displays DRAFT / NOT OFFICIAL
+\- uses the approved final visual template without a draft watermark, internal CRM reference or Not issued placeholder; draft status is displayed only in the CRM interface (owner QA2 clarification, 2026-12-06)
 
 \- has no fabricated official invoice number
 

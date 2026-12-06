@@ -301,25 +301,19 @@ export class SubscriptionsService {
       });
       if (!subscription) throw new NotFoundException('Subscription not found.');
 
-      const invoiceCount = await tx.invoice.count({ where: { sourceSubscriptionId: id } });
-      if (invoiceCount > 0) {
-        throw new BadRequestException(
-          'Cannot delete a subscription with invoice history. Financial records must be retained.',
-        );
-      }
-
-      const activeRenewalCases = await tx.renewalCase.count({
-        where: { subscriptionId: id, status: { notIn: ['CLOSED', 'ERROR'] } },
-      });
-      if (activeRenewalCases > 0) {
-        throw new BadRequestException(
-          'Cannot delete a subscription with active renewal cases. Close or cancel them first.',
-        );
-      }
-
       const renewalCaseIds = (
         await tx.renewalCase.findMany({ where: { subscriptionId: id }, select: { id: true } })
       ).map((r) => r.id);
+
+      await tx.invoice.updateMany({
+        where: { sourceRenewalCaseId: { in: renewalCaseIds } },
+        data: { sourceRenewalCaseId: null, renewalOfficialKey: null, revision: { increment: 1 } },
+      });
+      await tx.invoice.updateMany({
+        where: { sourceSubscriptionId: id },
+        data: { sourceSubscriptionId: null, activeDraftKey: null, revision: { increment: 1 } },
+      });
+      await tx.invoiceLine.updateMany({ where: { sourceSubscriptionId: id }, data: { sourceSubscriptionId: null } });
 
       await tx.communicationOutbox.deleteMany({ where: { renewalCaseId: { in: renewalCaseIds } } });
       await tx.renewalEvaluationDecision.deleteMany({
