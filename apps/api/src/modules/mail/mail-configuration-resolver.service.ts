@@ -13,7 +13,8 @@ export type MailConfigurationUnusableReason =
   | 'OUTBOUND_SEND_DISABLED'
   | 'OUTBOUND_SEND_CUTOVER_NOT_REACHED'
   | 'PINNED_CONFIGURATION_MISSING'
-  | 'PINNED_CONFIGURATION_DISABLED';
+  | 'PINNED_CONFIGURATION_DISABLED'
+  | 'PINNED_CONFIGURATION_ISSUER_MISMATCH';
 
 export type MailConfigurationResolution =
   | { usable: true; config: MailConfiguration }
