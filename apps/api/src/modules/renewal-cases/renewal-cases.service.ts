@@ -229,7 +229,7 @@ export class RenewalCasesService {
     for (let offset = 0; offset < Math.min(rows.length, 2000); offset += 50) {
       const batch = rows.slice(offset, Math.min(offset + 50, 2000));
       const events = await this.prisma.auditEvent.findMany({
-        where: { subjectType: 'CommunicationOutbox', subjectId: { in: batch.map(row => row.id) }, eventKey: { in: ['mail.send.attempt_started', 'mail.send.succeeded'] } },
+        where: { subjectType: 'CommunicationOutbox', subjectId: { in: batch.map(row => row.id) }, eventKey: { in: ['mail.send.attempt_started', 'mail.send.succeeded', 'mail.send.partial_acceptance'] } },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         select: { subjectId: true, actorType: true, eventKey: true, metadata: true, createdAt: true },
         take: 5001,

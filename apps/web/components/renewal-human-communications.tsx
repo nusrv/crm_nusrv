@@ -48,6 +48,7 @@ export function RenewalHumanCommunications({
   const [replies, setReplies] = useState<Reply[]>([]);
   const [requestKey, setRequestKey] = useState('');
   const [recipientIndex, setRecipientIndex] = useState(-1);
+  const [ccAddresses, setCcAddresses] = useState<string[]>([]);
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
@@ -67,7 +68,7 @@ export function RenewalHumanCommunications({
     let mounted = true;
     void apiRequest<Preview>(`${root}/reminder-preview`).then((draft) => {
       if (!mounted) return;
-      setPreview(draft); setSubject(draft.subject); setBody(draft.body);
+      setPreview(draft); setSubject(draft.subject); setBody(draft.body); setCcAddresses([]);
       setRequestKey(crypto.randomUUID());
       setRecipientIndex(draft.options.findIndex((item) => item.contactId === draft.recipientContactId && item.email === draft.recipient));
     }).catch((cause: unknown) => { if (mounted) setError(cause instanceof Error ? cause.message : 'Unable to prepare reminder.'); });
@@ -92,6 +93,7 @@ export function RenewalHumanCommunications({
     void act(async () => {
       const draft = await apiRequest<Preview>(`${root}/reminder-preview`);
       setPreview(draft);
+      setCcAddresses([]);
       setSubject(draft.subject);
       setBody(draft.body);
       setRequestKey(crypto.randomUUID());
@@ -119,7 +121,7 @@ export function RenewalHumanCommunications({
       await apiRequest(`${root}/send-reminder`, {
         method: 'POST',
         body: JSON.stringify({ recipient: recipient.email, recipientContactId: recipient.contactId,
-          purpose: preview.purpose, subject, body, idempotencyKey: requestKey, expectedRevision: preview.communicationRevision }),
+          purpose: preview.purpose, ccAddresses: ccAddresses.filter(email => email.toLowerCase() !== recipient.email.toLowerCase()), subject, body, idempotencyKey: requestKey, expectedRevision: preview.communicationRevision }),
       });
       setMessage(preview.purpose === 'CLARIFICATION'
         ? 'Clarification queued. The case moves to Waiting for Customer after SMTP accepts this message.'
@@ -172,6 +174,7 @@ export function RenewalHumanCommunications({
                   setError('Recipient changed. Review the greeting in your edited message before sending.');
                 }
               }
+              setCcAddresses(current => current.filter(email => email.toLowerCase() !== preview.options[nextIndex]?.email.toLowerCase()));
               setRecipientIndex(nextIndex);
             }} required value={recipientIndex}>
               <option value={-1} disabled>Choose a registered recipient</option>
@@ -182,6 +185,17 @@ export function RenewalHumanCommunications({
               ))}
             </select>
           </label>
+          <fieldset className="field-wide space-y-2">
+            <legend className="font-medium">CC (optional)</legend>
+            <p className="muted text-xs">Select additional registered customer addresses (up to 10).</p>
+            {preview.options.filter(option => option.email.toLowerCase() !== preview.options[recipientIndex]?.email.toLowerCase()).map(option => (
+              <label className="flex items-start gap-2" key={option.email}>
+                <input type="checkbox" checked={ccAddresses.includes(option.email)} disabled={busy || (!ccAddresses.includes(option.email) && ccAddresses.length >= 10)}
+                  onChange={event => setCcAddresses(current => event.target.checked ? [...current, option.email] : current.filter(email => email !== option.email))} />
+                <span>{option.email} · {option.name || option.role}</span>
+              </label>
+            ))}
+          </fieldset>
           <label className="field field-wide">
             <span>Subject</span>
             <input required maxLength={500} onChange={(event) => setSubject(event.target.value)} value={subject} />

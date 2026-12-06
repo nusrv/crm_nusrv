@@ -1,5 +1,5 @@
 export type MailAcceptance =
-  | { source: 'smtp'; responseCode: number; providerQueueId?: string }
+  | { source: 'smtp'; responseCode: number; providerQueueId?: string; acceptedRecipients?: string[] }
   | { source: 'mock' };
 
 export class SmtpNotStartedError extends Error {
@@ -8,8 +8,33 @@ export class SmtpNotStartedError extends Error {
 
 export const UNCERTAIN_SMTP = 'SMTP outcome uncertain; automatic replay suppressed.';
 
-export function smtpAcceptance(info: { accepted?: unknown; response?: unknown }, recipient: string): MailAcceptance | undefined {
+export class SmtpPartialAcceptanceError extends Error {
+  constructor(readonly evidence: { responseCode: number; acceptedRecipients: string[]; rejectedRecipients: string[]; unverifiedRecipients: string[]; unexpectedAcceptance: boolean }) {
+    super('SMTP accepted only part of the recipient envelope, or its recipient evidence is inconsistent. Automatic replay suppressed.');
+  }
+}
+
+export function smtpAcceptance(info: { accepted?: unknown; rejected?: unknown; response?: unknown }, recipient: string, ccAddresses: string[] = []): MailAcceptance | undefined {
   if (typeof info.response !== 'string' || !/^2\d{2}(?:[ -]|$)/.test(info.response)) return;
+  if (ccAddresses.length) {
+    const expected = [...new Set([recipient, ...ccAddresses].map(address => address.toLowerCase()))];
+    const addresses = (value: unknown) => Array.isArray(value)
+      ? [...new Set(value.filter((entry): entry is string => typeof entry === 'string').map(entry => entry.toLowerCase()))]
+      : [];
+    const accepted = addresses(info.accepted);
+    const rejected = addresses(info.rejected);
+    const acceptedRecipients = expected.filter(address => accepted.includes(address));
+    const rejectedRecipients = expected.filter(address => rejected.includes(address));
+    const unverifiedRecipients = expected.filter(address => !accepted.includes(address) && !rejected.includes(address));
+    const unexpectedAcceptance = accepted.some(address => !expected.includes(address));
+    const responseCode = Number(info.response.slice(0, 3));
+    if (acceptedRecipients.length === expected.length && !unexpectedAcceptance && !rejectedRecipients.length) {
+      const providerQueueId = /\bqueued as ([A-Za-z0-9._:-]{1,100})(?:\s|$)/i.exec(info.response)?.[1];
+      return { source: 'smtp', responseCode, acceptedRecipients, ...(providerQueueId ? { providerQueueId } : {}) };
+    }
+    if (accepted.length) throw new SmtpPartialAcceptanceError({ responseCode, acceptedRecipients, rejectedRecipients, unverifiedRecipients, unexpectedAcceptance });
+    return;
+  }
   if (Array.isArray(info.accepted) &&
       info.accepted.some((address) => typeof address === 'string' &&
         address.toLowerCase() === recipient.toLowerCase())) {
@@ -23,6 +48,7 @@ export function smtpAcceptance(info: { accepted?: unknown; response?: unknown },
 }
 
 export function smtpFailure(error: unknown) {
+  if (error instanceof SmtpPartialAcceptanceError) return { outcome: 'uncertain' as const, partialAcceptance: error.evidence };
   if (error instanceof SmtpNotStartedError) return { outcome: 'not_started' as const };
   const value = (typeof error === 'object' && error !== null ? error : {}) as {
     responseCode?: unknown;

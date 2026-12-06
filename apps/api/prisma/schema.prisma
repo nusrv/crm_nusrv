@@ -902,6 +902,7 @@ model CommunicationOutbox {
   auditEventId       String                    @unique @map("audit_event_id") @db.VarChar(36)
   audience           ReminderAudience
   recipient          String                    @db.VarChar(320)
+  ccAddressesJson Json? @map("cc_addresses_json")
   subject            String                    @db.VarChar(500)
   body               String                    @db.Text
   daysBeforeDue      Int                       @map("days_before_due")
@@ -1092,6 +1093,7 @@ model EmailMessage {
   subject                  String                @db.VarChar(500)
   fromAddress              String                @map("from_address") @db.VarChar(320)
   toAddressesJson          Json                  @map("to_addresses_json")
+  ccAddressesJson Json? @map("cc_addresses_json")
   // Required: the canonical plain-text content, and the only body form Slice E renders in V1.
   bodyText                 String                @map("body_text") @db.Text
   // Nullable: stored for completeness/future use, never rendered as live HTML in Slice E. Slice C

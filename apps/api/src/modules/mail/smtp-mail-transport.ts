@@ -59,13 +59,14 @@ export class SmtpMailTransport implements MailTransport {
         messageId: message.messageId,
         from: { name: message.fromName, address: message.fromAddress },
         to: message.toAddress,
+        ...(message.ccAddresses?.length ? { cc: message.ccAddresses } : {}),
         subject: message.subject,
         text: message.text,
         html: message.html,
         headers: message.headers,
         // Nodemailer negotiates DSN via EHLO and omits the extension when unsupported.
         // A request or a report is not proof of delivery. Never retry on missing DSN.
-        ...(this.runtimeConfig.get<string>('P2_DSN_REVIEW_CAPTURE_ENABLED') === 'true' &&
+        ...(!message.ccAddresses?.length && this.runtimeConfig.get<string>('P2_DSN_REVIEW_CAPTURE_ENABLED') === 'true' &&
           this.runtimeConfig.get<string>('P2_ACTION_QUEUE_ENABLED') === 'true' &&
           this.runtimeConfig.get<string>('IMAP_MODE') === 'real' && config.inboundSyncEnabled &&
           config.imapSecure && message.fromAddress.toLowerCase() === config.imapUsername?.toLowerCase() &&
@@ -74,7 +75,7 @@ export class SmtpMailTransport implements MailTransport {
           ? { dsn: { id: message.attemptId, return: 'headers' as const, notify: ['success', 'failure', 'delay'] as ('success' | 'failure' | 'delay')[], recipient: message.toAddress } }
           : {}),
       });
-      return smtpAcceptance(sent, message.toAddress);
+      return smtpAcceptance(sent, message.toAddress, message.ccAddresses);
     } finally {
       transporter.close();
     }

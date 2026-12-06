@@ -13,11 +13,12 @@ export async function hasRecordedSmtpAcceptance(
 ) {
   const outcomes = await db.auditEvent.findMany({
     where: { subjectType, subjectId, eventKey: subjectType === 'CommunicationOutbox'
-      ? 'mail.send.succeeded' : 'communication.reply.delivered' },
-    select: { metadata: true },
+      ? { in: ['mail.send.succeeded', 'mail.send.partial_acceptance'] } : 'communication.reply.delivered' },
+    select: { metadata: true, eventKey: true, actorType: true },
   });
-  return outcomes.some(({ metadata }) => {
+  return outcomes.some(({ metadata, eventKey, actorType }) => {
     if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return false;
+    if (eventKey === 'mail.send.partial_acceptance' && actorType === 'SYSTEM') return true;
     const { acceptance } = metadata;
     return acceptance && typeof acceptance === 'object' && !Array.isArray(acceptance) &&
       acceptance.source === 'smtp';

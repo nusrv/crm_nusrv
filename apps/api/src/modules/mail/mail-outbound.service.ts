@@ -17,6 +17,7 @@ import {
 import { CustomerEmailResolutionService } from '../customers/customer-email-resolution.service';
 import { aggregateEffectiveHolds, isReminderEligible } from '../renewal-cases/renewal-policy';
 import { renewalRecipients } from '../renewal-cases/renewal-mail-recipient';
+import { storedCcAddresses, ccAddressesRegistered } from '../renewal-cases/reminder-cc';
 import {
   MailConfigurationResolverService,
   type MailConfigurationResolution,
@@ -52,6 +53,7 @@ type EligibilityResult =
       kind: 'eligible';
       mailConfiguration: MailConfiguration;
       recipient: string;
+      ccAddresses: string[];
     }
   | { kind: 'defer'; reason: string }
   | { kind: 'cancel'; reason: string; metadata?: Record<string, unknown> };
@@ -155,11 +157,13 @@ export class MailOutboundService {
       }
 
       const currentRecipient = eligibility.recipient;
+      const ccAddresses = eligibility.ccAddresses;
 
       const materialized = await this.materialize(
         row,
         eligibility.mailConfiguration,
         currentRecipient,
+        ccAddresses,
         now,
         leaseToken,
       );
@@ -170,7 +174,8 @@ export class MailOutboundService {
       if (final.kind !== 'eligible') {
         return await this.resolveNonEligible(outboxId, freshRow, final, leaseToken);
       }
-      if (final.recipient !== currentRecipient || final.mailConfiguration.id !== materialized.mailConfiguration.id) {
+      if (final.recipient !== currentRecipient || final.mailConfiguration.id !== materialized.mailConfiguration.id ||
+          JSON.stringify(final.ccAddresses) !== JSON.stringify(ccAddresses)) {
         return 'conflict';
       }
 
@@ -179,6 +184,7 @@ export class MailOutboundService {
           messageId: materialized.messageIdHeader,
           mailConfigurationId: materialized.mailConfiguration.id,
           recipient: currentRecipient,
+          ...(ccAddresses.length ? { ccAddresses } : {}),
           authorizedBy: freshRow.manualApprovedBy,
         }, freshRow),
         (attemptId) => this.transport.send(
@@ -188,6 +194,7 @@ export class MailOutboundService {
             fromAddress: materialized.mailConfiguration.fromAddress,
             fromName: materialized.mailConfiguration.fromName,
             toAddress: currentRecipient,
+            ...(ccAddresses.length ? { ccAddresses } : {}),
             subject: row.subject,
             text: row.body,
             headers: { 'X-Renewal-Case-Id': row.renewalCaseId },
@@ -298,6 +305,10 @@ export class MailOutboundService {
       return { kind: 'defer', reason: `mail_configuration_unusable:${configResolution.reason}` };
     }
     const mailConfiguration = configResolution.config;
+    const ccAddresses = storedCcAddresses(row.ccAddressesJson, row.recipient);
+    if (!ccAddresses || (ccAddresses.length && (row.audience !== ReminderAudience.CUSTOMER || !row.purpose))) {
+      return { kind: 'cancel', reason: 'invalid_stored_cc_addresses' };
+    }
     // A reached activation time is necessary but not sufficient. Never replay a
     // reminder/notification queued before this mailbox was activated. Keep the
     // row and attempt history for operator review; do not cancel or resend it here.
@@ -315,6 +326,7 @@ export class MailOutboundService {
         kind: 'eligible',
         mailConfiguration,
         recipient: row.recipient,
+        ccAddresses,
       };
     }
 
@@ -341,8 +353,9 @@ export class MailOutboundService {
     if (row.purpose) {
       const { options } = await renewalRecipients(this.prisma, this.emailResolution, row.customerId);
       const selected = options.some(entry => entry.contactId === row.recipientContactId && entry.email === row.recipient);
+      if (!ccAddressesRegistered(ccAddresses, options)) return { kind: 'cancel', reason: 'selected_cc_no_longer_registered' };
       return selected
-        ? { kind: 'eligible', mailConfiguration, recipient: row.recipient }
+        ? { kind: 'eligible', mailConfiguration, recipient: row.recipient, ccAddresses }
         : { kind: 'cancel', reason: 'selected_recipient_no_longer_registered' };
     }
 
@@ -373,6 +386,7 @@ export class MailOutboundService {
       kind: 'eligible',
       mailConfiguration,
       recipient: row.recipient,
+      ccAddresses,
     };
   }
 
@@ -449,6 +463,7 @@ export class MailOutboundService {
     row: OutboxContext,
     mailConfiguration: MailConfiguration,
     recipient: string,
+    ccAddresses: string[],
     now: Date,
     expectedLeaseTimestamp: Date,
   ): Promise<{ mailConfiguration: MailConfiguration; messageIdHeader: string }> {
@@ -456,7 +471,8 @@ export class MailOutboundService {
       const existing = await this.prisma.emailMessage.findUniqueOrThrow({
         where: { id: row.emailMessageId },
       });
-      if (existing.mailConfigurationId !== mailConfiguration.id || existing.customerId !== row.customerId || existing.renewalCaseId !== row.renewalCaseId) {
+      if (existing.mailConfigurationId !== mailConfiguration.id || existing.customerId !== row.customerId || existing.renewalCaseId !== row.renewalCaseId ||
+          JSON.stringify(storedCcAddresses(existing.ccAddressesJson, recipient)) !== JSON.stringify(ccAddresses)) {
         throw new PinnedMailboxConflictError();
       }
       if (row.messageIdHeader && existing.externalMessageId && row.messageIdHeader !== existing.externalMessageId) {
@@ -493,6 +509,7 @@ export class MailOutboundService {
           subject: row.subject,
           fromAddress: mailConfiguration.fromAddress,
           toAddressesJson: [recipient],
+          ...(ccAddresses.length ? { ccAddressesJson: ccAddresses } : {}),
           bodyText: row.body,
           occurredAt: now,
           mailConfigurationId: mailConfiguration.id,
@@ -529,7 +546,7 @@ export class MailOutboundService {
   private async markAttempt(
     outboxId: string,
     lease: Date,
-    evidence: { messageId: string; mailConfigurationId: string; recipient: string; authorizedBy: string | null },
+    evidence: { messageId: string; mailConfigurationId: string; recipient: string; ccAddresses?: string[]; authorizedBy: string | null },
     row: OutboxContext,
   ): Promise<string | null> {
     const attemptId = randomUUID();
@@ -657,7 +674,8 @@ export class MailOutboundService {
     attemptId: string,
   ): Promise<boolean> {
     const evidence = smtpFailure(error);
-    const sanitized = evidence.outcome === 'uncertain' ? UNCERTAIN_SMTP : 'SMTP did not accept this attempt.';
+    const partial = 'partialAcceptance' in evidence ? evidence.partialAcceptance : undefined;
+    const sanitized = partial ? 'Partial SMTP acceptance; review recipients. Replay suppressed.' : evidence.outcome === 'uncertain' ? UNCERTAIN_SMTP : 'SMTP did not accept this attempt.';
     const classification = classifySmtpError(error);
     const current = await this.prisma.communicationOutbox.findUniqueOrThrow({
       where: { id: outboxId },
@@ -667,6 +685,7 @@ export class MailOutboundService {
     const terminal = evidence.outcome === 'uncertain' || classification.terminal || boundExhausted;
     const nextStatus = terminal ? CommunicationOutboxStatus.FAILED : CommunicationOutboxStatus.QUEUED;
     const guarded = await this.prisma.$transaction(async (tx) => {
+      if (partial) await tx.$queryRaw`SELECT id FROM communication_outbox WHERE id = ${outboxId} FOR UPDATE`;
       const result = await tx.communicationOutbox.updateMany({
         where: { id: outboxId, status: CommunicationOutboxStatus.PROCESSING, lastAttemptAt: expectedLeaseTimestamp },
         data: {
@@ -686,6 +705,10 @@ export class MailOutboundService {
         subjectType: 'CommunicationOutbox',
         subjectId: outboxId,
         metadata: { attemptId, evidence, classification, applied: result.count === 1 },
+      }, tx);
+      if (partial) await this.audit.record({
+        actorType: ActorType.SYSTEM, eventKey: 'mail.send.partial_acceptance', subjectType: 'CommunicationOutbox', subjectId: outboxId,
+        metadata: { attemptId, partialAcceptance: partial, applied: result.count === 1 },
       }, tx);
       return result.count === 1;
     });

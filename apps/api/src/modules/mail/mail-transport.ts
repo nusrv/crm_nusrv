@@ -15,6 +15,7 @@ export interface PreparedOutboundMessage {
   fromAddress: string;
   fromName: string;
   toAddress: string;
+  ccAddresses?: string[];
   subject: string;
   text: string;
   html?: string;

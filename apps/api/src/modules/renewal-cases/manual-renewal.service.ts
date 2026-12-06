@@ -11,6 +11,7 @@ import { CustomerEmailResolutionService } from '../customers/customer-email-reso
 import { hasRecordedSmtpAcceptance, resendAuthorizationSchema } from '../mail/outbound-resend-policy';
 import { renewalRecipients, renewalRecipientName, type RenewalRecipient } from './renewal-mail-recipient';
 import { isReminderEligible } from './renewal-policy';
+import { reminderCcSchema, canonicalCcAddresses, storedCcAddresses, ccAddressesRegistered } from './reminder-cc';
 
 const caseInclude = { subscription: { include: { customer: true, serviceType: { select: { name: true } }, servicePackage: { select: { name: true } }, identifiers: { where: { active: true } } } } } as const;
 const reviewable = ['UPCOMING', 'REMINDER_CYCLE', 'AWAITING_CUSTOMER', 'HUMAN_REVIEW'] as const;
@@ -18,6 +19,7 @@ type Purpose = 'REMINDER' | 'CLARIFICATION';
 const sendSchema = z.object({
   recipient: z.email().max(320),
   recipientContactId: z.uuid().nullable().optional(),
+  ccAddresses: reminderCcSchema.default([]),
   purpose: z.enum(['REMINDER', 'CLARIFICATION']).default('REMINDER'),
   subject: z.string().trim().min(1).max(500).regex(/^[^\r\n]+$/),
   body: z.string().trim().min(1).max(60000),
@@ -86,12 +88,14 @@ export class ManualRenewalService {
     const parsed = sendSchema.safeParse(value);
     if (!parsed.success) throw new BadRequestException('Valid recipient, subject, message and request identity are required.');
     const input = parsed.data;
+    const ccAddresses = canonicalCcAddresses(input.ccAddresses, input.recipient);
     const key = `manual-renewal:${actorId}:${input.idempotencyKey}`;
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.communicationOutbox.findUnique({ where: { idempotencyKey: key } });
       if (existing) {
         if (existing.renewalCaseId !== id || existing.recipient !== input.recipient ||
             existing.body !== input.body || existing.subject !== input.subject ||
+            JSON.stringify(storedCcAddresses(existing.ccAddressesJson, existing.recipient)) !== JSON.stringify(ccAddresses) ||
             (existing.purpose ?? 'REMINDER') !== input.purpose ||
             (input.recipientContactId !== undefined && existing.recipientContactId !== input.recipientContactId)) {
           throw new ConflictException('Request identity already used for a different message.');
@@ -106,9 +110,10 @@ export class ManualRenewalService {
       const reference = readableRenewalReference(id, row.dueDate);
       if (!input.subject.includes(`[${reference}]`)) throw new BadRequestException('Keep the renewal reference in the subject.');
       const recipient = await this.validateRecipient(tx, row.subscription.customerId, input.recipientContactId, input.recipient);
+      await this.validateCc(tx, row.subscription.customerId, ccAddresses);
       const revision = await this.reserveCase(tx, row, input.purpose);
       return this.queue(tx, { caseId: id, subscriptionId: row.subscriptionId, customerId: row.subscription.customerId,
-        recipient, actorId, key, purpose: input.purpose, revision, subject: input.subject, body: input.body });
+        recipient, ccAddresses, actorId, key, purpose: input.purpose, revision, subject: input.subject, body: input.body });
     });
   }
 
@@ -166,10 +171,13 @@ export class ManualRenewalService {
       if ((purpose === 'CLARIFICATION' || original.caseRevision !== null) && row.communicationRevision !== original.caseRevision)
         throw new ConflictException('This message has been superseded. Prepare a new message after review.');
       const recipient = await this.validateRecipient(tx, original.customerId, original.recipientContactId, original.recipient);
+      const ccAddresses = storedCcAddresses(original.ccAddressesJson, original.recipient);
+      if (!ccAddresses) throw new ConflictException('Stored CC addresses require review.');
+      await this.validateCc(tx, original.customerId, ccAddresses);
       const revision = await this.reserveCase(tx, row, purpose);
       return this.queue(tx, {
         caseId: id, subscriptionId: row.subscriptionId, customerId: original.customerId,
-        recipient, actorId, key, purpose, revision, subject: original.subject, body: original.body, resendOfId: outboxId,
+        recipient, ccAddresses, actorId, key, purpose, revision, subject: original.subject, body: original.body, resendOfId: outboxId,
       });
     });
   }
@@ -177,7 +185,7 @@ export class ManualRenewalService {
   async evidence(id: string, outboxId: string) {
     const row = await this.prisma.communicationOutbox.findFirst({
       where: { id: outboxId, renewalCaseId: id },
-      select: { id: true, attempts: true, smtpUncertain: true, resendOfId: true, status: true, lastError: true },
+      select: { id: true, recipient: true, ccAddressesJson: true, attempts: true, smtpUncertain: true, resendOfId: true, status: true, lastError: true },
     });
     if (!row) throw new NotFoundException('Message not found.');
     const events = await this.prisma.auditEvent.findMany({
@@ -187,7 +195,7 @@ export class ManualRenewalService {
       take: 101,
     });
     const mailboxEvidence = await outboundMailboxEvidence(this.prisma, 'CommunicationOutbox', outboxId, events, events.length > 100);
-    return { ...row, events: events.slice(0, 100), smtpEvidence: summarizeSmtpEvidence('CommunicationOutbox', events, events.length > 100), mailboxEvidence };
+    return { ...row, ccAddresses: storedCcAddresses(row.ccAddressesJson, row.recipient) ?? [], events: events.slice(0, 100), smtpEvidence: summarizeSmtpEvidence('CommunicationOutbox', events, events.length > 100), mailboxEvidence };
   }
 
   async replies(id: string) {
@@ -220,6 +228,12 @@ export class ManualRenewalService {
     return selected;
   }
 
+  private async validateCc(tx: Prisma.TransactionClient, customerId: string, ccAddresses: string[]) {
+    if (!ccAddresses.length) return;
+    const { options } = await renewalRecipients(tx, this.emails, customerId);
+    if (!ccAddressesRegistered(ccAddresses, options)) throw new BadRequestException('Every CC address must be registered for this customer.');
+  }
+
   private async reserveCase(tx: Prisma.TransactionClient, row: RenewalCase, purpose: Purpose) {
     const changed = await tx.renewalCase.updateMany({
       where: { id: row.id, status: row.status, communicationRevision: row.communicationRevision },
@@ -233,7 +247,7 @@ export class ManualRenewalService {
   }
 
   private async queue(tx: Prisma.TransactionClient, input: {
-    caseId: string; customerId: string; subscriptionId: string; recipient: RenewalRecipient; actorId: string;
+    caseId: string; customerId: string; subscriptionId: string; recipient: RenewalRecipient; ccAddresses: string[]; actorId: string;
     key: string; purpose: Purpose; revision: number | null; subject: string; body: string; resendOfId?: string;
   }): Promise<CommunicationOutbox> {
     const outboxId = randomUUID();
@@ -243,6 +257,7 @@ export class ManualRenewalService {
       subjectType: 'CommunicationOutbox', subjectId: outboxId,
       metadata: {
         renewalCaseId: input.caseId, recipient: input.recipient.email, contactId: input.recipient.contactId,
+        ...(input.ccAddresses.length ? { ccAddresses: input.ccAddresses } : {}),
         purpose: input.purpose, caseRevision: input.revision, resendOfId: input.resendOfId,
         ...(input.resendOfId ? { duplicateRiskAcknowledged: true } : {}),
       },
@@ -251,6 +266,7 @@ export class ManualRenewalService {
       data: {
         id: outboxId, customerId: input.customerId, subscriptionId: input.subscriptionId, renewalCaseId: input.caseId,
         auditEventId: audit.id, audience: 'CUSTOMER', recipient: input.recipient.email, recipientContactId: input.recipient.contactId,
+        ...(input.ccAddresses.length ? { ccAddressesJson: input.ccAddresses } : {}),
         subject: input.subject, body: input.body, daysBeforeDue: 0, scheduledAt: new Date(), idempotencyKey: input.key,
         manualApprovedBy: input.actorId, purpose: input.purpose, caseRevision: input.revision, resendOfId: input.resendOfId,
       },

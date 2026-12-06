@@ -17,6 +17,7 @@ interface OutboxEntry {
   id: string;
   audience: string;
   recipient: string;
+  ccAddressesJson?: string[] | null;
   subject: string;
   daysBeforeDue: number;
   purpose?: string | null;
@@ -384,7 +385,7 @@ function RenewalCaseBody({
                     <td>{new Date(entry.queuedAt).toLocaleString()}</td>
                     <td>{entry.purpose === 'REMINDER' ? 'Manual reminder' : entry.purpose === 'CLARIFICATION' ? 'Clarification' : entry.audience === 'INTERNAL' ? 'Internal notification' : 'Historical message'}</td>
                     <td>{workspaceStatus(entry.audience)}</td>
-                    <td>{entry.recipient}</td>
+                    <td>{entry.recipient}{Array.isArray(entry.ccAddressesJson) && entry.ccAddressesJson.length > 0 && <p className="text-xs muted">CC: {entry.ccAddressesJson.join(', ')}</p>}</td>
                     <td>{entry.subject}</td>
                     <td>{mailDispatchStatus(entry.status, entry.smtpUncertain)}{canManage && entry.audience === 'CUSTOMER' && <OutboundEvidenceControls path={`/renewal-cases/${detail.id}/outbox/${entry.id}`} onChanged={() => void onChanged().catch(() => undefined)} />}</td>
                   </tr>

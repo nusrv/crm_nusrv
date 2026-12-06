@@ -7,6 +7,7 @@ import { apiRequest } from '../lib/api';
 
 interface Evidence {
   attempts: number;
+  ccAddresses?: string[];
   smtpUncertain: boolean;
   status: string;
   resendOfId: string | null;
@@ -76,6 +77,8 @@ export function OutboundEvidenceControls({ path, onChanged }: { path: string; on
             {evidence.mailboxEvidence.limited && <p>Evidence history is bounded; additional observations may exist.</p>}
             <p>Recipient delivery: not independently verified.</p>
           </div>}
+          {!!evidence.ccAddresses?.length && <p>CC: {evidence.ccAddresses.join(', ')}</p>}
+          {evidence.events.some(event => event.eventKey === 'mail.send.partial_acceptance') && <p>Partial SMTP acceptance recorded. Review recipient outcomes in the audit below; resending the entire message is blocked.</p>}
           <p>{evidence.attempts} attempted dispatches{evidence.lastError ? ` · ${evidence.lastError}` : ''}</p>
           {evidence.resendOfId && <p>Original outbox entry {evidence.resendOfId}</p>}
           <details><summary>Advanced: recorded dispatch audit</summary><ul className="space-y-2">
@@ -86,7 +89,7 @@ export function OutboundEvidenceControls({ path, onChanged }: { path: string; on
               </li>
             ))}
           </ul></details>
-          {evidence.smtpUncertain && evidence.status === 'FAILED' && evidence.smtpEvidence?.state !== 'SMTP_ACCEPTED' && evidence.smtpEvidence?.state !== 'REVIEW_REQUIRED' && requestKey && (
+          {evidence.smtpUncertain && evidence.status === 'FAILED' && evidence.smtpEvidence?.state !== 'SMTP_ACCEPTED' && evidence.smtpEvidence?.state !== 'REVIEW_REQUIRED' && !evidence.events.some(event => event.eventKey === 'mail.send.partial_acceptance') && requestKey && (
             <>
               <label className="flex items-start gap-2">
                 <input checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} type="checkbox" />
