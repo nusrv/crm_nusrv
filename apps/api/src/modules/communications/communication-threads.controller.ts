@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, Req } from '@nestjs/common';
 import type { AuthenticatedRequest } from '../../identity/auth-user';
 import { Roles } from '../../identity/roles.decorator';
 import { AiReplyDraftService } from './ai-reply-draft.service';
@@ -33,6 +33,18 @@ export class CommunicationThreadsController {
   @Get(':threadId')
   detail(@Param('threadId') threadId: string) {
     return this.threads.detail(threadId);
+  }
+
+  @Roles('ADMIN')
+  @Delete(':threadId')
+  remove(@Param('threadId') threadId: string, @Req() request: AuthenticatedRequest) {
+    return this.threads.remove(threadId, request.user.id);
+  }
+
+  @Roles('ADMIN')
+  @Delete(':threadId/messages/:messageId')
+  removeMessage(@Param('threadId') threadId: string, @Param('messageId') messageId: string, @Req() request: AuthenticatedRequest) {
+    return this.threads.remove(threadId, request.user.id, messageId);
   }
 
   @Roles('ADMIN')

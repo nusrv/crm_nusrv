@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { pageMetadata } from '../../common/page-query.dto';
 import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../database/prisma.service';
@@ -73,6 +73,58 @@ export class CommunicationThreadsService {
     private readonly audit: AuditService,
     private readonly effectiveClassification: EffectiveClassificationService,
   ) {}
+
+  async remove(threadId: string, actorId: string, messageId?: string) {
+    const initial = await this.prisma.communicationThread.findUnique({
+      where: { id: threadId }, select: { mailConfigurationId: true },
+    });
+    if (!initial) throw new NotFoundException('Communication thread not found.');
+    return this.prisma.$transaction(async tx => {
+      // Match inbound ingestion lock order; do not allow re-ingestion between deletion and tombstone.
+      await tx.$queryRaw`SELECT id FROM mail_configurations WHERE id = ${initial.mailConfigurationId} FOR UPDATE`;
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM communication_threads WHERE id = ${threadId} FOR UPDATE`;
+      if (!locked.length) throw new NotFoundException('Communication thread not found.');
+      const messages = await tx.emailMessage.findMany({
+        where: { threadId, ...(messageId ? { id: messageId } : {}) },
+        select: { id: true, imapIdentityKey: true, externalMessageId: true, direction: true, occurredAt: true,
+          renewalCaseId: true, mailConfigurationId: true },
+      });
+      if (messageId && !messages.length) throw new NotFoundException('Message not found.');
+      const ids = messages.map(row => row.id);
+      // Do not remove an independent sending record or its idempotency/evidence boundary.
+      // This restriction is temporary until linked outbox deletion has a durable replacement.
+      if (await tx.communicationOutbox.count({ where: { emailMessageId: { in: ids } } }) ||
+          await tx.operatorReplyOutbox.count({ where: messageId ? { emailMessageId: messageId } : { threadId } })) {
+        throw new ConflictException('This selection includes a message linked to a sending record. Its delivery history must be preserved.');
+      }
+      for (const message of messages) {
+        await this.audit.record({
+          actorType: ActorType.USER, actorId, eventKey: 'communication.message.deleted',
+          subjectType: message.imapIdentityKey ? 'ImapMessageIdentity' : 'EmailMessage',
+          subjectId: message.imapIdentityKey ?? message.id,
+          oldState: { id: message.id, direction: message.direction, occurredAt: message.occurredAt, externalMessageId: message.externalMessageId },
+          newState: { deleted: true }, metadata: { threadId, renewalCaseId: message.renewalCaseId,
+            mailConfigurationId: message.mailConfigurationId },
+        }, tx);
+      }
+      // AI processing is deferred. Remove dependent historical classification records with the
+      // chosen message rather than creating an orphan or changing any commercial decision.
+      await tx.classificationReview.deleteMany({ where: { aiClassification: { emailMessageId: { in: ids } } } });
+      await tx.aiRoutingDecision.deleteMany({ where: { aiClassification: { emailMessageId: { in: ids } } } });
+      await tx.aiClassification.deleteMany({ where: { emailMessageId: { in: ids } } });
+      await tx.emailMessage.deleteMany({ where: { threadId, id: { in: ids } } });
+      if (!messageId) {
+        await tx.communicationThread.delete({ where: { id: threadId } });
+        await this.audit.record({ actorType: ActorType.USER, actorId, eventKey: 'communication.thread.deleted',
+          subjectType: 'CommunicationThread', subjectId: threadId, newState: { deleted: true },
+          metadata: { deletedMessages: ids.length } }, tx);
+      } else {
+        const newest = await tx.emailMessage.findFirst({ where: { threadId }, orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }], select: { occurredAt: true } });
+        if (newest) await tx.communicationThread.update({ where: { id: threadId }, data: { lastMessageAt: newest.occurredAt } });
+      }
+      return { id: messageId ?? threadId, deleted: true };
+    }, { isolationLevel: 'ReadCommitted' });
+  }
 
   async list(query: ThreadListQueryDto): Promise<ThreadListResult> {
     const search = query.search?.trim();

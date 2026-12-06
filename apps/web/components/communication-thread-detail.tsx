@@ -4,7 +4,7 @@ import { workspaceStatus, mailDispatchStatus } from '../lib/workspace-status';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { apiRequest } from '../lib/api';
 import { customerDisplayName } from '../lib/customer-name';
 import { useControlPanel } from './app-shell';
@@ -52,6 +52,7 @@ function newIdempotencyKey(): string {
 
 export function CommunicationThreadDetail() {
   const params = useParams<{ threadId: string }>();
+  const router = useRouter();
   const threadId = params.threadId;
   const { can } = useControlPanel();
   const canReview = can('ADMIN');
@@ -65,6 +66,8 @@ export function CommunicationThreadDetail() {
   const [resolving, setResolving] = useState(false);
   const idempotencyKeyRef = useRef(newIdempotencyKey());
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const deleteLock = useRef(false);
 
   const load = useCallback(async () => {
     const result = await apiRequest<ThreadDetail>(`/communication-threads/${threadId}`);
@@ -84,7 +87,7 @@ export function CommunicationThreadDetail() {
     const latestOutbound = outbound?.[outbound.length - 1];
     if (!latestOutbound || !NON_TERMINAL_DELIVERY.has(latestOutbound.deliveryStatus ?? '')) return undefined;
     const timer = setInterval(() => {
-      void load();
+      void load().catch(() => undefined);
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [thread, load]);
@@ -103,7 +106,7 @@ export function CommunicationThreadDetail() {
           bodyText: replyBody.trim(),
         }),
       });
-      setNotice('Reply queued. Dispatch status will update as evidence is recorded.');
+      setNotice('Reply queued. Check its delivery status here.');
       setReplyBody('');
       setReplySubject('');
       idempotencyKeyRef.current = newIdempotencyKey(); // a fresh key for the NEXT reply only.
@@ -126,6 +129,29 @@ export function CommunicationThreadDetail() {
       setError(cause instanceof Error ? cause.message : 'Unable to resolve thread.');
     } finally {
       setResolving(false);
+    }
+  }
+
+  async function remove(messageId?: string) {
+    if (!canReview || deleteLock.current || sending || resolving || reviewBusy) return;
+    deleteLock.current = true;
+    setDeleting(true);
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest(`/communication-threads/${threadId}${messageId ? '/messages/' + messageId : ''}`, { method: 'DELETE' });
+      if (!messageId) {
+        router.replace('/dashboard/communications');
+      } else {
+        setThread(current => current ? { ...current, messages: current.messages.filter(message => message.id !== messageId) } : current);
+        setNotice('Message deleted from CRM.');
+        await load().catch(() => setError('Message deleted, but the conversation could not be refreshed.'));
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete communication.');
+    } finally {
+      setDeleting(false);
+      deleteLock.current = false;
     }
   }
 
@@ -157,10 +183,11 @@ export function CommunicationThreadDetail() {
         title={thread.subject}
         description={`${thread.customer ? customerDisplayName(thread.customer) || thread.customer.customerCode : 'Unattributed'} · ${thread.mailConfiguration.label} · ${workspaceStatus(thread.status)}`}
         actions={
-          canReview && thread.status !== 'RESOLVED' ? (
-            <button className="button-secondary" disabled={resolving} onClick={() => void resolveThread()} type="button">
-              Resolve thread
-            </button>
+          canReview ? (
+            <div className="flex flex-wrap gap-2">
+              {thread.status !== 'RESOLVED' && <button className="button-secondary" disabled={resolving || deleting} onClick={() => void resolveThread()} type="button">Resolve thread</button>}
+              <button className="button-small danger" disabled={deleting || sending || resolving || reviewBusy} type="button" onClick={() => void remove()}>Delete thread</button>
+            </div>
           ) : undefined
         }
       />
@@ -201,6 +228,7 @@ export function CommunicationThreadDetail() {
               <div className="flex flex-wrap justify-between gap-2"><strong>{message.direction === 'INBOUND' ? 'Inbound' : 'Outbound'} · {message.fromAddress} → {message.toAddresses.join(', ')}</strong><span className="muted">{new Date(message.occurredAt).toLocaleString()}</span></div>
               <p className="mt-2 whitespace-pre-wrap">{message.bodyText}</p>
               {message.direction === 'INBOUND' && <p>{message.reviewedAt ? 'Read' : 'Unread'} {canReview && <button className="button-small" type="button" disabled={reviewBusy} onClick={() => void markRead(message)}>{message.reviewedAt ? 'Mark unread' : 'Mark read'}</button>}</p>}
+              {canReview && <button className="button-small danger" type="button" disabled={deleting || sending || resolving || reviewBusy} onClick={() => void remove(message.id)}>Delete message</button>}
               {message.deliveryStatus && <p>{mailDispatchStatus(message.deliveryStatus, message.deliveryUncertain)}</p>}
               {message.deliveryError && <p className="danger">{message.deliveryError}</p>}
               {canReview && message.operatorOutboxId && <OutboundEvidenceControls path={`/communication-threads/${threadId}/outbox/${message.operatorOutboxId}`} onChanged={() => void load().catch(() => undefined)} />}
@@ -224,7 +252,7 @@ export function CommunicationThreadDetail() {
               <textarea onChange={(event) => setReplyBody(event.target.value)} rows={6} value={replyBody} />
             </label>
             <div className="field-wide flex gap-3">
-              <button className="button-primary" disabled={sending || !replyBody.trim()} type="submit">
+              <button className="button-primary" disabled={deleting || sending || !replyBody.trim()} type="submit">
                 {sending ? 'Sending…' : 'Send reply'}
               </button>
             </div>

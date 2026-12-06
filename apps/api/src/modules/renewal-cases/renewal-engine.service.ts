@@ -202,9 +202,12 @@ export class RenewalEngineService {
       const ensured = await this.ensureCase(subscription, options, asOf);
       if (!ensured) continue; // Changed/inactive subscription; the next reconciliation uses the current cycle.
       if (ensured.created) summary.casesCreated += 1;
-      const renewalCase = await this.prisma.renewalCase.findUnique({
+      const renewalCase = await this.prisma.renewalCase.findUniqueOrThrow({
         where: { id: ensured.id },
         include: { holds: { where: { active: true }, orderBy: { createdAt: 'desc' } } },
+      }).catch((error: unknown) => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') return null;
+        throw error;
       });
       if (!renewalCase) continue; // Deleted after case enrollment.
       const daysBeforeDue = this.businessTime.daysUntil(subscription.renewalDate, asOf);
@@ -489,8 +492,11 @@ export class RenewalEngineService {
           },
         },
         select: { id: true },
+      }).catch((error: unknown) => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') return null;
+        throw error;
       });
-      return { id: existing.id, created: false };
+      return existing ? { id: existing.id, created: false } : null;
     }
   }
 

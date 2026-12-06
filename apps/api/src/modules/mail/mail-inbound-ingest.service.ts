@@ -445,6 +445,11 @@ export class MailInboundIngestService {
         await tx.$queryRaw`SELECT id FROM mail_configurations WHERE id = ${mailConfiguration.id} FOR UPDATE`;
         const current = await tx.mailConfiguration.findUnique({ where: { id: mailConfiguration.id } });
         if (!current || !current.enabled || !current.inboundSyncEnabled || !sameInboundConnection(current, mailConfiguration) || current.lastSyncUidValidity !== uidValidity || await hasMailboxConflict(tx, current)) throw new Error('Mailbox changed or conflicts during message ingestion.');
+        // The exact source identity survives local physical deletion, never just Message-ID.
+        const deleted = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM audit_events WHERE subject_type = 'ImapMessageIdentity'
+          AND subject_id = ${identityKey} AND event_key = 'communication.message.deleted' LIMIT 1`;
+        if (deleted.length) return null;
         const correlation = await this.correlation.correlate(tx, {
           mailConfigurationId: mailConfiguration.id,
           mailboxBillingEntityId: mailConfiguration.billingEntityId,
@@ -538,6 +543,7 @@ export class MailInboundIngestService {
       // Slice D §11 — opportunistic enqueue AFTER the transaction has committed, never inside it.
       // Only eligible (PENDING) messages are ever worth enqueuing; a HUMAN_REVIEW message from
       // Slice C correlation ambiguity is never queued for automatic classification at all.
+      if (!transactionResult) return { status: 'duplicate', humanReview: false };
       if (transactionResult.classificationStatus === ClassificationStatus.PENDING) {
         await this.aiEnqueue.enqueueIfEnabled(transactionResult.emailMessageId);
       }
