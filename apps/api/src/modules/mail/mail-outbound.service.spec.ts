@@ -273,7 +273,8 @@ function buildHarness(options: HarnessOptions = {}) {
       try {
         return await callback(txLike);
       } catch (error) {
-        persisted = snapshot;
+        // A simulated concurrent owner's committed change is not rolled back with this transaction.
+        if (persisted.lastAttemptAt !== RECLAIMED_TOKEN) persisted = snapshot;
         throw error;
       }
     }),
@@ -945,7 +946,7 @@ describe('MailOutboundService.processBatch', () => {
 
   it('aggregates a lease-ownership conflict into summary.conflicts', async () => {
     const row = baseRow({
-      recipient: 'stale@example.test',
+      recipient: 'current@example.test',
       emailMessageId: 'email-existing',
       messageIdHeader: '<existing@example.test>',
     });

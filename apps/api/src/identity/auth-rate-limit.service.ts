@@ -31,7 +31,7 @@ export class AuthRateLimitService implements OnModuleDestroy {
       // Authentication must not silently lose rate limiting if Redis is unavailable.
       throw new ServiceUnavailableException('Authentication protection temporarily unavailable. Try again later.');
     }
-    if (typeof count !== 'number') throw new ServiceUnavailableException('Authentication protection temporarily unavailable.');
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1) throw new ServiceUnavailableException('Authentication protection temporarily unavailable.');
     if (count > limit) throw new HttpException('Too many authentication attempts. Try again later.', HttpStatus.TOO_MANY_REQUESTS);
   }
 
