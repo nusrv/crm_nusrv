@@ -12,6 +12,9 @@ import {
   SubscriptionIdentifierType,
 } from '../src/generated/prisma/enums';
 import { readAllMigrationsSql } from './read-all-migrations';
+import { AuditService } from '../src/audit/audit.service';
+import { ServiceTypesService } from '../src/modules/service-types/service-types.service';
+import { CurrenciesService } from '../src/modules/currencies/currencies.service';
 
 const databaseUrl = process.env.MARIADB_TEST_DATABASE_URL;
 const liveDescribe = databaseUrl ? describe : describe.skip;
@@ -132,6 +135,40 @@ liveDescribe('Phase 2.1 MariaDB operational data integration', () => {
     expect(subscription.sellingPrice.toFixed(3)).toBe('499.125');
     expect(subscription.packageSpecificationsSnapshot).toEqual({ webSpaceGb: 30, mailSpaceGb: 8 });
     expect(subscription.identifiers[0]?.value).toBe('example.test');
+  });
+
+  it('QA2: deleting linked service and currency definitions preserves sold contract history', async () => {
+    const issuer = await prisma.billingEntity.create({ data: { code: 'QA2-' + randomUUID(),
+      customerCodePrefix: 'Q' + randomUUID().slice(0, 7), name: 'QA2', legalName: 'QA2', paymentScope: PaymentScope.LOCAL } });
+    const customer = await prisma.customer.create({ data: { billingEntityId: issuer.id,
+      customerCode: 'QA2-C-' + randomUUID(), nameEn: 'Historical customer', primaryEmail: 'qa2@example.test' } });
+    const type = await prisma.serviceType.create({ data: { code: 'QA2-T-' + randomUUID(), name: 'Historic hosting' } });
+    const currency = await prisma.currency.create({ data: { code: 'QZX', name: 'Test currency', active: true,
+      rateToJod: '0.700000000', effectiveDate: new Date('2026-01-01') } });
+    const pkg = await prisma.servicePackage.create({ data: { serviceTypeId: type.id,
+      code: 'QA2-P-' + randomUUID(), name: 'Historical package', terms: { create: { termMonths: 12, currency: currency.code, standardSellingPrice: '100.000' } } } });
+    const sub = await prisma.subscription.create({ data: { customerId: customer.id, serviceTypeId: type.id,
+      servicePackageId: pkg.id, subscriptionCode: 'QA2-S-' + randomUUID(), name: 'Sold contract',
+      startDate: new Date('2026-01-01'), renewalDate: new Date('2027-01-01'), billingFrequency: BillingFrequency.ANNUAL,
+      sellingPrice: '100.000', currency: currency.code, currencyDefinitionCode: currency.code,
+      exchangeRateToJod: '0.700000000', sellingPriceJod: '70.000' } });
+    const audit = new AuditService(prisma as never);
+    await new ServiceTypesService(prisma as never, audit).remove(type.id, { actorId: 'qa2-admin' });
+    await new CurrenciesService(prisma as never, audit).remove(currency.code, { actorId: 'qa2-admin' });
+    const stored = await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id }, include: { serviceType: true, currencyDefinition: true, servicePackage: { include: { terms: true } } } });
+    expect(stored.serviceType).toBeNull();
+    expect(stored.serviceTypeNameSnapshot).toBe('Historic hosting');
+    expect(stored.currencyDefinition).toBeNull();
+    expect(stored.currency).toBe('QZX');
+    expect(stored.sellingPrice.toFixed(3)).toBe('100.000');
+    expect(stored.sellingPriceJod?.toFixed(3)).toBe('70.000');
+    expect(stored.renewalDate.toISOString().slice(0, 10)).toBe('2027-01-01');
+    expect(stored.servicePackage?.id).toBe(pkg.id);
+    expect(stored.servicePackage?.active).toBe(false);
+    expect(stored.servicePackage?.serviceTypeNameSnapshot).toBe('Historic hosting');
+    expect(stored.servicePackage?.terms[0]?.active).toBe(false);
+    expect(await prisma.serviceType.findUnique({ where: { id: type.id } })).toBeNull();
+    expect(await prisma.currency.findUnique({ where: { code: 'QZX' } })).toBeNull();
   });
 
   it('enforces package term uniqueness, foreign keys, and interval checks', async () => {

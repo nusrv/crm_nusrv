@@ -151,9 +151,16 @@ async function main(): Promise<void> {
         throw new Error('SEED_ADMIN_PASSWORD must be at least 12 characters.');
       }
       const adminRole = await tx.role.findUniqueOrThrow({ where: { code: 'ADMIN' } });
+      const existing = await tx.user.findUnique({ where: { email }, select: { id: true } });
+      const deletedStaff = await tx.auditEvent.findMany({ where: { eventKey: 'identity.staff_deleted', subjectType: 'User' }, select: { metadata: true } });
+      const wasDeleted = deletedStaff.some(event => {
+        const value = event.metadata;
+        return value && typeof value === 'object' && !Array.isArray(value) && typeof value.email === 'string' && value.email.trim().toLowerCase() === email;
+      });
+      if (!existing && wasDeleted) throw new Error('The seed administrator was deleted. Use an existing administrator to manage accounts.');
       const user = await tx.user.upsert({
         where: { email },
-        update: { active: true },
+        update: {},
         create: {
           email,
           displayName: 'Initial Administrator',

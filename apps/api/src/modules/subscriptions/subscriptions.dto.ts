@@ -177,7 +177,7 @@ export class UpdateSubscriptionDto {
   // Customer's code (`<CUSTOMER_CODE>-S01`), so reassigning a subscription to a different customer
   // through a normal edit would silently make its own code lie about who it belongs to. A future
   // "Transfer Subscription" workflow (recoding included) would need to be a dedicated operation.
-  @IsOptional()
+  @ValidateIf((dto: UpdateSubscriptionDto) => dto.serviceTypeId !== undefined)
   @IsUUID()
   serviceTypeId?: string;
 

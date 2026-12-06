@@ -93,3 +93,14 @@ describe('UpdateSubscriptionDto — an existing modern subscription cannot clear
     );
   });
 });
+
+describe('historical service type edits', () => {
+  it('rejects directly clearing a type outside its audited deletion workflow', async () => {
+    const input = Object.assign(new UpdateSubscriptionDto(), { serviceTypeId: null });
+    expect(await validate(input)).toEqual(expect.arrayContaining([expect.objectContaining({ property: 'serviceTypeId' })]));
+  });
+  it('accepts leaving an existing type unchanged and explicitly detaching a package', async () => {
+    const input = Object.assign(new UpdateSubscriptionDto(), { servicePackageId: null });
+    expect(await validate(input)).toEqual([]);
+  });
+});

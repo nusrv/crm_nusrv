@@ -224,6 +224,7 @@ export class SubscriptionsService {
     const finalRenewalDate = renewalDate ?? oldState.renewalDate;
     this.validateDates(finalStartDate.toISOString(), finalRenewalDate.toISOString());
 
+    if (input.serviceTypeId === null) throw new BadRequestException('Select an active service type or leave the existing type unchanged.');
     const typeChanged = input.serviceTypeId !== undefined && input.serviceTypeId !== oldState.serviceTypeId;
     const packageChanged = input.servicePackageId !== undefined && input.servicePackageId !== oldState.servicePackageId;
     const requestedType = input.serviceTypeId ?? oldState.serviceTypeId;
