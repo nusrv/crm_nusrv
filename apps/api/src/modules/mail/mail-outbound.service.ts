@@ -35,6 +35,7 @@ import { DEFER_RETRY_DELAY_MS, SMTP_RETRY_BACKOFF_MS } from '../communications/o
  * updateMany()'s transaction to abort/roll back the whole transaction when the ownership CAS
  * predicate no longer matches, and caught immediately by the method that threw it. */
 class OwnershipLostError extends Error {}
+class PinnedMailboxConflictError extends Error {}
 
 const outboxContextInclude = {
   customer: true,
@@ -199,6 +200,9 @@ export class MailOutboundService {
       );
     } catch (error) {
       if (error instanceof OwnershipLostError) return 'conflict';
+      if (error instanceof PinnedMailboxConflictError) {
+        return await this.deferToQueued(outboxId, 'mail_configuration_unusable:PINNED_MESSAGE_IDENTITY_CONFLICT', leaseToken) ? 'deferred' : 'conflict';
+      }
       throw error;
     }
   }
@@ -271,6 +275,9 @@ export class MailOutboundService {
       const pinned = await this.prisma.mailConfiguration.findUnique({
         where: { id: thread.mailConfigurationId },
       });
+      if (pinned?.billingEntityId && pinned.billingEntityId !== row.customer.billingEntityId) {
+        return { usable: false, reason: 'PINNED_CONFIGURATION_ISSUER_MISMATCH' };
+      }
       return this.mailConfigResolver.resolvePinned(pinned);
     }
     return this.mailConfigResolver.resolveForOutbound(row.customer.billingEntityId);
@@ -449,6 +456,9 @@ export class MailOutboundService {
       const existing = await this.prisma.emailMessage.findUniqueOrThrow({
         where: { id: row.emailMessageId },
       });
+      if (existing.mailConfigurationId !== mailConfiguration.id || existing.customerId !== row.customerId || existing.renewalCaseId !== row.renewalCaseId) {
+        throw new PinnedMailboxConflictError();
+      }
       if (row.messageIdHeader && existing.externalMessageId && row.messageIdHeader !== existing.externalMessageId) {
         throw new Error(
           `Message-ID data-integrity violation for outbox ${row.id}: ` +
@@ -470,6 +480,9 @@ export class MailOutboundService {
         subject: row.subject,
         occurredAt: now,
       });
+      if (thread.mailConfigurationId !== mailConfiguration.id || thread.customerId !== row.customerId) {
+        throw new PinnedMailboxConflictError();
+      }
       const emailMessage = await tx.emailMessage.create({
         data: {
           threadId: thread.id,
