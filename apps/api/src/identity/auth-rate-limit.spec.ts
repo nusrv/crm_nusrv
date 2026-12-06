@@ -34,7 +34,8 @@ describe('R6 authentication rate limits', () => {
   function harness() {
     const evaluate = jest.fn<(script: string, keys: number, key: string, ttl: string) => Promise<unknown>>();
     const client = { status: 'ready', eval: evaluate };
-    const service = Object.assign(Object.create(AuthRateLimitService.prototype) as AuthRateLimitService, { client });
+    const service = Object.create(AuthRateLimitService.prototype) as AuthRateLimitService;
+    Object.assign(service, { client });
     return { service, evaluate };
   }
 

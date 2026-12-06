@@ -17,6 +17,7 @@ import { AuditService } from '../../audit/audit.service';
 import type { MutationContext } from '../../common/mutation-context';
 import { pageMetadata } from '../../common/page-query.dto';
 import { PrismaService } from '../../database/prisma.service';
+import type { Prisma } from '../../generated/prisma/client';
 import { ActorType, CustomerDecision, RenewalCaseStatus } from '../../generated/prisma/enums';
 import { BusinessTimeService } from '../../time/business-time.service';
 import { ClockService } from '../../time/clock.service';
@@ -81,7 +82,7 @@ const renewalCaseInclude = {
       attempts: true, lastError: true, emailMessage: { select: { threadId: true, externalMessageId: true } } },
   },
   _count: { select: { communicationOutbox: { where: { audience: 'CUSTOMER' as const } }, emailMessages: { where: { direction: 'INBOUND' as const, reviewedAt: null } } } },
-} as const;
+} satisfies Prisma.RenewalCaseInclude;
 
 @Injectable()
 export class RenewalCasesService {
@@ -154,7 +155,7 @@ export class RenewalCasesService {
     return { data: data.map(row => {
       const summary = summaries.get(row.id);
       const latest = row.communicationOutbox[0];
-      const acceptedAt = latest && summary?.latestId === latest.id ? summary.latestAcceptedAt : null;
+      const acceptedAt = latest && summary && summary.latestId === latest.id ? summary.latestAcceptedAt : null;
       const reminderState = projectReminderState(latest, acceptedAt ?? null, row.emailMessages,
         mailWorkersPaused(this.config?.get<string>('MAIL_WORKERS_PAUSED')), worker?.state);
       // Detailed error text is retained in communication history, not the list.

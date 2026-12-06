@@ -5,7 +5,7 @@ import { IMAP_AUDIT_EVENT, IMAP_HEALTH_MESSAGE } from './mail-imap-events.consta
 import { MailInboundIngestService } from './mail-inbound-ingest.service';
 import type { FetchSinceResult, MailboxReader, MailboxReaderFactory, MailboxSyncState } from './mailbox-reader';
 
-interface FakeConfigRow {
+interface FakeConfigRow extends Record<string, unknown> {
   id: string;
   environment: IntegrationEnvironment;
   enabled: boolean;
@@ -49,7 +49,7 @@ function fakePrisma(configs: FakeConfigRow[]) {
     if (!row) return Promise.resolve({ count: 0 });
     for (const [key, value] of Object.entries(args.where)) {
       if (key === 'id') continue;
-      if ((row as Record<string, unknown>)[key] !== value) return Promise.resolve({ count: 0 });
+      if (row[key] !== value) return Promise.resolve({ count: 0 });
     }
     Object.assign(row, args.data);
     return Promise.resolve({ count: 1 });
