@@ -34,7 +34,7 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const result = await this.auth.login(input, remoteAddress);
-    if (result.mfaRequired) return result;
+    if (!('accessToken' in result)) return result;
     response.cookie(ACCESS_COOKIE, result.accessToken, this.accessCookieOptions());
     response.cookie(REFRESH_COOKIE, result.refreshToken, {
       ...this.baseCookieOptions(),

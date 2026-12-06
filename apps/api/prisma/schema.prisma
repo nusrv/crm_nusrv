@@ -664,6 +664,7 @@ model User {
   email                 String                 @unique
   displayName           String                 @map("display_name")
   passwordHash          String                 @map("password_hash")
+  passwordChangeRequired Boolean               @default(false) @map("password_change_required")
   active                Boolean                @default(true)
   failedAttempts        Int                    @default(0) @map("failed_attempts")
   lockedUntil           DateTime?              @map("locked_until")
@@ -717,6 +718,7 @@ model UserMfaMethod {
   secretCiphertext String?       @map("secret_ciphertext") @db.Text
   credentialData   Json?         @map("credential_data")
   verifiedAt       DateTime?     @map("verified_at")
+  lastUsedStep     BigInt?       @map("last_used_step")
   createdAt        DateTime      @default(now()) @map("created_at")
   user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 

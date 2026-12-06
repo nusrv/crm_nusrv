@@ -23,6 +23,8 @@ describe('AuthService', () => {
     const user = userWithPassword(await hash('correct-password'));
     let sessionData: { refreshTokenHash: string } | undefined;
     const prisma = {
+      $queryRaw: jest.fn(() => Promise.resolve([])),
+      $transaction: (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(prisma),
       user: {
         findUnique: jest.fn(() => Promise.resolve(user)),
         update: jest.fn(() => Promise.resolve(user)),
@@ -85,12 +87,15 @@ describe('AuthService', () => {
       expect.objectContaining({
         eventKey: 'identity.login_succeeded',
       }),
+      expect.anything(),
     );
   });
 
   it('logs in without captchaToken and skips CAPTCHA verification when disabled', async () => {
     const user = userWithPassword(await hash('correct-password'));
     const prisma = {
+      $queryRaw: jest.fn(() => Promise.resolve([])),
+      $transaction: (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(prisma),
       user: {
         findUnique: jest.fn(() => Promise.resolve(user)),
         update: jest.fn(() => Promise.resolve(user)),
@@ -126,6 +131,7 @@ describe('AuthService', () => {
     expect(captcha.verify).not.toHaveBeenCalled();
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({ eventKey: 'identity.login_succeeded' }),
+      expect.anything(),
     );
   });
 

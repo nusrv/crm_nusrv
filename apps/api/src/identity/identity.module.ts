@@ -8,10 +8,14 @@ import { JwtStrategy } from './jwt.strategy';
 import { AuthRateLimitService } from './auth-rate-limit.service';
 import { LoginRateLimitGuard, IdentityMutationRateGuard } from './auth-rate-limit.guard';
 
+import { StaffController } from './staff.controller';
+import { StaffService } from './staff.service';
+import { MfaService } from './mfa.service';
+
 @Module({
   imports: [PassportModule, JwtModule.register({})],
-  controllers: [AuthController],
-  providers: [AuthService, CaptchaService, JwtStrategy, AuthRateLimitService, LoginRateLimitGuard, IdentityMutationRateGuard],
+  controllers: [AuthController, StaffController],
+  providers: [AuthService, CaptchaService, JwtStrategy, AuthRateLimitService, LoginRateLimitGuard, IdentityMutationRateGuard, StaffService, MfaService],
   exports: [AuthService],
 })
 export class IdentityModule {}

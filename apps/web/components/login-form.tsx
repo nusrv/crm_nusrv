@@ -42,6 +42,7 @@ export function LoginForm() {
   const [config, setConfig] = useState<LoginConfig | null>(null);
   const [captchaToken, setCaptchaToken] = useState('');
   const [mfaRequired, setMfaRequired] = useState(false);
+  const [passwordChangeRequired, setPasswordChangeRequired] = useState(false);
   const widgetHost = useRef<HTMLDivElement>(null);
   const widget = useRef<{ api: WidgetApi; id: WidgetId } | null>(null);
   const lock = useRef(false);
@@ -94,12 +95,16 @@ export function LoginForm() {
     try {
       const response = await fetch(`${apiUrl}/api/v1/auth/login`, {
         method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: data.get('email'), password: data.get('password'), ...(config.provider !== 'none' ? { captchaToken: token } : {}) }),
+        body: JSON.stringify({ email: data.get('email'), password: data.get('password'), ...(mfaRequired ? { mfaCode: data.get('mfaCode') } : {}), ...(passwordChangeRequired ? { newPassword: data.get('newPassword') } : {}), ...(config.provider !== 'none' ? { captchaToken: token } : {}) }),
       });
-      const result = (await response.json()) as { mfaRequired?: boolean };
+      const result = (await response.json()) as { mfaRequired?: boolean; passwordChangeRequired?: boolean };
       if (response.status === 429) throw new Error('Too many sign-in attempts. Try again later.');
       if (response.status === 503) throw new Error('Sign-in protection is temporarily unavailable. Try again later.');
       if (!response.ok) throw new Error('Sign-in failed. Check your credentials.');
+      if (result.passwordChangeRequired) {
+        setPasswordChangeRequired(true); setMfaRequired(Boolean(result.mfaRequired));
+        throw new Error('Choose a new password to continue.');
+      }
       if (result.mfaRequired) {
         setMfaRequired(true);
         throw new Error('This account requires an authenticator code.');
@@ -127,7 +132,8 @@ export function LoginForm() {
       </label>
       {requiresWidget && <div ref={widgetHost} aria-label="Security challenge" />}
       {config?.provider === 'mock' && <label className="block text-sm font-medium">Test challenge (non-production only)<input className="input" name="testChallenge" type="password" required /></label>}
-      {mfaRequired && <p className="muted text-sm">Authenticator verification is required for this account.</p>}
+      {passwordChangeRequired && <label className="block text-sm font-medium">New password (12+ characters)<input className="input" name="newPassword" type="password" autoComplete="new-password" required minLength={12} maxLength={128} /></label>}
+      {mfaRequired && <label className="block text-sm font-medium">Authenticator or recovery code<input className="input" name="mfaCode" autoComplete="one-time-code" required maxLength={32} /></label>}
       {!config && !error && <p className="muted text-sm">Loading sign-in protection…</p>}
       {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       <button className="w-full rounded-xl bg-[var(--accent)] px-4 py-3 font-semibold text-white disabled:opacity-60" disabled={pending || !config || (requiresWidget && !captchaToken)} type="submit">{pending ? 'Signing in…' : 'Sign in'}</button>

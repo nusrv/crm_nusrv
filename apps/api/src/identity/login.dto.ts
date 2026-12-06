@@ -15,4 +15,10 @@ export class LoginDto {
   @MinLength(1)
   @MaxLength(2048)
   captchaToken?: string;
+
+  @IsOptional() @IsString() @MaxLength(32)
+  mfaCode?: string;
+
+  @IsOptional() @IsString() @MinLength(12) @MaxLength(128)
+  newPassword?: string;
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import type { AuthenticatedUser, RoleCode } from '@cp/shared';
@@ -8,6 +8,8 @@ import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../database/prisma.service';
 import { ActorType } from '../generated/prisma/enums';
 import { CaptchaService } from './captcha.service';
+import { MfaService } from './mfa.service';
+import type { Prisma } from '../generated/prisma/client';
 import type { LoginDto } from './login.dto';
 import { isCurrentSession, MAX_ACCESS_SECONDS, MAX_REFRESH_SECONDS, sessionDeadline, tokenLifetimeSeconds } from './session-policy';
 
@@ -25,7 +27,7 @@ interface RefreshPayload {
 }
 
 export type LoginResult =
-  { mfaRequired: true } | ({ mfaRequired: false; user: AuthenticatedUser } & TokenPair);
+  { mfaRequired: true } | { passwordChangeRequired: true; mfaRequired: boolean } | ({ mfaRequired: false; user: AuthenticatedUser } & TokenPair);
 
 @Injectable()
 export class AuthService {
@@ -35,6 +37,7 @@ export class AuthService {
     private readonly config: ConfigService,
     private readonly captcha: CaptchaService,
     private readonly audit: AuditService,
+    private readonly mfa?: MfaService,
   ) {}
 
   async login(input: LoginDto, remoteAddress?: string): Promise<LoginResult> {
@@ -88,25 +91,35 @@ export class AuthService {
       throw new UnauthorizedException('Authentication failed.');
     }
 
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { failedAttempts: 0, lockedUntil: null },
+    const result = await this.prisma.$transaction(async (tx): Promise<LoginResult | null> => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
+      const current = await tx.user.findUnique({ where: { id: user.id }, include: { roles: { include: { role: true } } } });
+      if (!current?.active || current.passwordHash !== user.passwordHash || (current.lockedUntil && current.lockedUntil > new Date())) return null;
+      if (current.passwordChangeRequired && !input.newPassword) {
+        return { passwordChangeRequired: true, mfaRequired: current.mfaEnabled };
+      }
+      if (current.passwordChangeRequired && input.newPassword === input.password) throw new BadRequestException('Choose a different password.');
+      if (current.mfaEnabled && !input.mfaCode) return { mfaRequired: true };
+      if (current.mfaEnabled && !(await this.mfa?.consume(tx, current.id, input.mfaCode))) {
+        const failed = await tx.user.update({ where: { id: current.id }, data: { failedAttempts: { increment: 1 } } });
+        if (failed.failedAttempts >= 5) await tx.user.update({ where: { id: current.id }, data: { lockedUntil: new Date(Date.now() + 900000) } });
+        await this.audit.record({ actorType: ActorType.USER, actorId: current.id, eventKey: 'identity.login_failed', subjectType: 'User', subjectId: current.id, metadata: { remoteAddress, failedAttempts: failed.failedAttempts, stage: 'mfa' } }, tx);
+        return null;
+      }
+      if (current.passwordChangeRequired && input.newPassword) {
+        await tx.user.update({ where: { id: current.id }, data: { passwordHash: await hash(input.newPassword), passwordChangeRequired: false, failedAttempts: 0, lockedUntil: null } });
+        await tx.authSession.updateMany({ where: { userId: current.id, revokedAt: null }, data: { revokedAt: new Date() } });
+        await this.audit.record({ actorType: ActorType.USER, actorId: current.id, eventKey: 'identity.temporary_password_changed', subjectType: 'User', subjectId: current.id }, tx);
+      } else {
+        await tx.user.update({ where: { id: current.id }, data: { failedAttempts: 0, lockedUntil: null } });
+      }
+      const authenticatedUser = this.toAuthenticatedUser(current);
+      const tokens = await this.issueTokens(authenticatedUser, tx);
+      await this.audit.record({ actorType: ActorType.USER, actorId: current.id, eventKey: 'identity.login_succeeded', subjectType: 'User', subjectId: current.id, metadata: { remoteAddress } }, tx);
+      return { mfaRequired: false, user: authenticatedUser, ...tokens };
     });
-    if (user.mfaEnabled) {
-      return { mfaRequired: true };
-    }
-
-    const authenticatedUser = this.toAuthenticatedUser(user);
-    const tokens = await this.issueTokens(authenticatedUser);
-    await this.audit.record({
-      actorType: ActorType.USER,
-      actorId: user.id,
-      eventKey: 'identity.login_succeeded',
-      subjectType: 'User',
-      subjectId: user.id,
-      metadata: { remoteAddress },
-    });
-    return { mfaRequired: false, user: authenticatedUser, ...tokens };
+    if (!result) throw new UnauthorizedException('Authentication failed.');
+    return result;
   }
 
   async refresh(refreshToken: string): Promise<{ accessToken: string; user: AuthenticatedUser }> {
@@ -173,7 +186,7 @@ export class AuthService {
     });
   }
 
-  private async issueTokens(user: AuthenticatedUser): Promise<TokenPair> {
+  private async issueTokens(user: AuthenticatedUser, tx: Prisma.TransactionClient): Promise<TokenPair> {
     const sessionId = randomUUID();
     const refreshLifetime = tokenLifetimeSeconds(
       this.config.getOrThrow<string>('JWT_REFRESH_TTL'), MAX_REFRESH_SECONDS,
@@ -187,7 +200,7 @@ export class AuthService {
     );
     const decoded = this.jwt.decode<RefreshPayload>(refreshToken);
     const refreshExpiresAt = new Date(decoded.exp * 1_000);
-    await this.prisma.authSession.create({
+    await tx.authSession.create({
       data: {
         id: sessionId,
         userId: user.id,
