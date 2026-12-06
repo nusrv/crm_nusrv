@@ -34,13 +34,14 @@ export class MailInboundSenderResolutionService {
   async resolveSenderCustomer(
     fromAddress: string,
     client: PrismaClientLike = this.prisma,
+    billingEntityId: string | null = null,
   ): Promise<SenderResolution> {
     const normalized = normalizeEmailAddress(fromAddress);
 
     // Active normalized channels first — any of a customer's registered channels, not only the
     // primary one, since a customer may legitimately reply from a secondary registered address.
     const channelRows = await client.customerEmailAddress.findMany({
-      where: { email: normalized, active: true },
+      where: { email: normalized, active: true, ...(billingEntityId ? { customer: { billingEntityId } } : {}) },
       select: { customerId: true },
     });
     const channelCustomerIds = [...new Set(channelRows.map((row) => row.customerId))];
@@ -56,7 +57,7 @@ export class MailInboundSenderResolutionService {
     // NO CustomerEmailAddress row whatsoever — a customer with normalized channel data that simply
     // doesn't include this address must never be attributed via a stale legacy scalar.
     const legacyCandidates = await client.customer.findMany({
-      where: { primaryEmail: normalized },
+      where: { primaryEmail: normalized, ...(billingEntityId ? { billingEntityId } : {}) },
       select: { id: true, status: true },
     });
     const eligibleLegacy: typeof legacyCandidates = [];
