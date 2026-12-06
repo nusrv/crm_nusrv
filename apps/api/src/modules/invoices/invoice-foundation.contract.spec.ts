@@ -23,7 +23,7 @@ describe('Phase 4A invoice foundation contracts', () => {
     'utf8',
   );
 
-  it('uses RESTRICT for every source financial-record relation and has no Invoice delete endpoint', () => {
+  it('retains explicit FK restrictions and permits audited ADMIN invoice deletion', () => {
     expect(migration).toMatch(/invoices_customer_fkey[\s\S]*ON DELETE RESTRICT/);
     expect(migration).toMatch(/invoices_source_subscription_fkey[\s\S]*ON DELETE RESTRICT/);
     expect(migration).toMatch(/invoice_lines_source_subscription_fkey[\s\S]*ON DELETE RESTRICT/);
@@ -31,7 +31,8 @@ describe('Phase 4A invoice foundation contracts', () => {
       join(process.cwd(), 'src', 'modules', 'invoices', 'invoices.controller.ts'),
       'utf8',
     );
-    expect(controller).not.toContain('@Delete');
+    expect(controller).toMatch(/@Delete\(':id'\)\s+@Roles\('ADMIN'\)/);
+    expect(service).toContain("eventKey: 'invoice.deleted'");
   });
 
   it('contains database duplicate guards without making sourceSubscriptionId globally unique', () => {
@@ -49,9 +50,11 @@ describe('Phase 4A invoice foundation contracts', () => {
     expect(`${service}\n${boundary}`).not.toMatch(/fetch\(|axios|backend\.jofotara\.gov\.jo/);
   });
 
-  it('renders drafts as non-official and accepted official identity/QR from recorded values', () => {
+  it('uses the same print template with official identity and QR only when recorded', () => {
     const renderer = webComponent('invoice-renderer.tsx');
-    expect(renderer).toContain('DRAFT / NOT OFFICIAL');
+    expect(renderer).not.toContain('DRAFT / NOT OFFICIAL');
+    expect(renderer).not.toContain('invoice.internalReference');
+    expect(renderer).not.toContain('Not issued');
     expect(renderer).toContain('invoice.fawtaraInvoiceNumber');
     expect(renderer).toContain('invoice.fawtaraInvoiceUuid');
     expect(renderer).toContain('src={invoice.fawtaraQrImageDataUrl}');
@@ -64,11 +67,11 @@ describe('Phase 4A invoice foundation contracts', () => {
     const detail = webComponent('invoice-detail.tsx');
     expect(subscriptionModal).toContain("editing?.status === 'ACTIVE'");
     expect(subscriptionModal).toContain('Create Invoice');
-    expect(detail).toContain('Validate / Preflight');
+    expect(detail).toContain('Check invoice');
     // R5.1: readiness is for manual recording, not live JoFotara submission.
     expect(detail).toContain('Ready to Record Official Invoice');
     expect(detail).toContain('/mark-ready');
-    expect(detail).toContain('Real API submission is disabled.');
+    expect(detail).not.toContain('Official invoice profile');
     expect(detail).not.toContain('Mark Ready for JoFotara');
     // P1 owner policy requires an explicit, separately labeled officialization
     // action — recording draft data or marking READY must not be mistaken for it.

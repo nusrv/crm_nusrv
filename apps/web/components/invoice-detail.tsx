@@ -144,8 +144,6 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
           body: JSON.stringify({
             invoiceDate: String(form.get('invoiceDate')),
             presentationVisibility: visibility,
-            issuerCountryCode: String(form.get('issuerCountryCode')) || undefined,
-            buyerCountryCode: String(form.get('buyerCountryCode')) || undefined,
             issuerBankDetails: form.has('issuerBankDetails')
               ? String(form.get('issuerBankDetails'))
               : undefined,
@@ -197,7 +195,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
   async function markReady() {
     const result = await validate();
     if (!result?.valid) {
-      setError('Resolve every blocking preflight failure before marking the invoice ready.');
+      setError('Review the missing invoice details below.');
       return;
     }
     await run(
@@ -337,18 +335,6 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
               <summary>Print settings</summary>
               <InvoiceVisibilityEditor value={visibility} onChange={setVisibility} />
             </details>
-            <Field
-              label="Issuer ISO country code"
-              name="issuerCountryCode"
-              value={invoice.issuerCountryCodeSnapshot || ''}
-              required
-            />
-            <Field
-              label="Buyer ISO country code"
-              name="buyerCountryCode"
-              value={invoice.buyerCountryCodeSnapshot || ''}
-              required
-            />
             <Field
               label="Issuer Arabic legal name"
               name="issuerLegalNameAr"
@@ -500,7 +486,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
                 Save and recalculate
               </button>
               <button className="button-secondary" onClick={() => void validate()} type="button">
-                Validate / Preflight
+                Check invoice
               </button>
               <button className="button-secondary" onClick={() => void markReady()} type="button">
                 Ready to Record Official Invoice
@@ -668,14 +654,13 @@ function PreflightPanel({ result }: { result: InvoicePreflightResult }) {
   return (
     <section className="panel no-print mb-6">
       <div className="flex items-center justify-between">
-        <h3 className="text-xl font-semibold">Invoice Preflight</h3>
+        <h3 className="text-xl font-semibold">Invoice checks</h3>
         <strong className={result.valid ? 'text-green-700' : 'text-red-700'}>
           {result.valid ? 'PASS' : 'BLOCKED'}
         </strong>
       </div>
-      <p className="muted mt-1 text-xs">{result.scopeNote}</p>
       <div className="mt-4 space-y-2">
-        {result.checks.map((check) => (
+        {result.checks.filter((check) => check.status === 'FAIL').map((check) => (
           <div className="rounded-lg border border-[var(--line)] p-3 text-sm" key={check.code}>
             <strong className={check.status === 'PASS' ? 'text-green-700' : 'text-red-700'}>
               {check.status}
