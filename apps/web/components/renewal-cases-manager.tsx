@@ -2,7 +2,7 @@
 
 import { workspaceStatus, mailDispatchStatus } from '../lib/workspace-status';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { apiRequest, type PageResult } from '../lib/api';
 import { customerDisplayName } from '../lib/customer-name';
@@ -152,6 +152,10 @@ export function RenewalCasesManager() {
   const [outboxStatus, setOutboxStatus] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [reconcileJobId, setReconcileJobId] = useState<string | null>(null);
+  const [reconcileSubmitting, setReconcileSubmitting] = useState(false);
+  const reconcileLock = useRef(false);
+  const reconcileDeadline = useRef(0);
 
   const hasFilters = Boolean(
     customerFilter || search ||
@@ -307,6 +311,57 @@ export function RenewalCasesManager() {
     await loadSummary();
   }
 
+  async function refreshRenewals() {
+    if (!canHold || reconcileLock.current || reconcileJobId) return;
+    reconcileLock.current = true;
+    setReconcileSubmitting(true); setError(''); setNotice('');
+    try {
+      const job = await apiRequest<{ jobId: string }>('/renewal-engine/reconcile', { method: 'POST' });
+      if (!job.jobId) throw new Error('Reconciliation was not queued.');
+      reconcileDeadline.current = Date.now() + 5 * 60 * 1000;
+      setReconcileJobId(job.jobId);
+      setNotice('Renewal reconciliation queued. No email will be sent.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to queue renewal reconciliation.');
+    } finally {
+      reconcileLock.current = false; setReconcileSubmitting(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!reconcileJobId) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      try {
+        const result = await apiRequest<{ status: string; casesCreated?: number; limitReached?: boolean }>(`/renewal-engine/reconcile/${encodeURIComponent(reconcileJobId)}`);
+        if (disposed) return;
+        if (result.status === 'COMPLETED') {
+          setNotice(`Renewal reconciliation completed. ${result.casesCreated ?? 0} new cases.${result.limitReached ? ' More cases may remain; periodic reconciliation will continue.' : ''} No email was sent by this operation.`);
+          setReconcileJobId(null);
+          await Promise.all([load(), loadSummary()]).catch(() => setError('Reconciliation completed, but the list could not be refreshed.'));
+        } else if (result.status === 'QUEUED') {
+          if (Date.now() >= reconcileDeadline.current) {
+            setNotice('Reconciliation is still pending. Refresh the page later to see new cases.');
+            setReconcileJobId(null);
+          } else {
+            timer = setTimeout(() => void check(), 2000);
+          }
+        } else {
+          setNotice(''); setError('Renewal reconciliation did not complete or its job is no longer available.');
+          setReconcileJobId(null);
+        }
+      } catch (cause) {
+        if (!disposed) {
+          setNotice(''); setError(cause instanceof Error ? cause.message : 'Unable to check reconciliation status.');
+          setReconcileJobId(null);
+        }
+      }
+    };
+    void check();
+    return () => { disposed = true; if (timer !== undefined) clearTimeout(timer); };
+  }, [reconcileJobId, load, loadSummary]);
+
   const filteredOutbox = outbox.filter((message) => {
     if (outboxStatus && message.status !== outboxStatus) return false;
     if (!outboxSearch) return true;
@@ -325,6 +380,12 @@ export function RenewalCasesManager() {
         title="Renewal operations"
         description="Operational management of subscriptions that have entered the renewal workflow — driven by renewal cases, not a raw subscription list. Prepare and review reminders here; email is sent only on explicit human approval."
       />
+      {canHold && <div className="mb-3">
+        <button className="button-secondary" type="button" disabled={reconcileSubmitting || reconcileJobId !== null} onClick={() => void refreshRenewals()}>
+          {reconcileSubmitting || reconcileJobId ? 'Refreshing renewals…' : 'Refresh Renewals'}
+        </button>
+        <p className="muted text-xs">Find missing renewal cases. This does not send email.</p>
+      </div>}
       {customerFilter && <p className="muted">Showing renewal cases for the selected customer. <button className="button-small" type="button" onClick={() => { setCustomerFilter(''); setPage(1); }}>Show all customers</button></p>}
       {!holdTarget && !detailCaseId && (
         <>
