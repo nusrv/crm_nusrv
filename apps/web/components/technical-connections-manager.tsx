@@ -42,6 +42,23 @@ export function TechnicalConnectionsManager() {
     );
   }, []);
 
+  const [deleting, setDeleting] = useState<string | null>(null);
+  async function deleteConnection(id: string) {
+    if (deleting) return;
+    setDeleting(id);
+    setError('');
+    setMessage('');
+    try {
+      await apiRequest(`/technical-connections/${id}`, { method: 'DELETE' });
+      await load();
+      setMessage('Technical connection deleted.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete technical connection.');
+    } finally {
+      setDeleting(null);
+    }
+  }
+
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -253,6 +270,7 @@ export function TechnicalConnectionsManager() {
                       Edit
                     </button>
                   )}
+                  {canManage && <button className="button-small danger" type="button" disabled={deleting !== null} onClick={() => void deleteConnection(item.id)}>Delete</button>}
                 </td>
               </tr>
             ))}

@@ -124,6 +124,29 @@ export class TechnicalConnectionsService {
     }
   }
 
+  // Local CRM deletion only; never invokes an external provider.
+  async remove(id: string, context: MutationContext) {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const record = await tx.technicalConnection.findUnique({
+          where: { id }, select: { id: true, code: true, type: true },
+        });
+        if (!record) throw new NotFoundException('Technical connection not found.');
+        const mappings = await tx.subscriptionConnection.deleteMany({ where: { technicalConnectionId: id } });
+        await tx.technicalConnection.delete({ where: { id } });
+        await this.audit.record({
+          actorType: ActorType.USER, actorId: context.actorId, eventKey: 'technical_connection.deleted',
+          subjectType: 'TechnicalConnection', subjectId: id, oldState: record, newState: { deleted: true },
+          metadata: { mappingsDeleted: mappings.count },
+          ipAddress: context.ipAddress,
+        }, tx);
+        return { id, deleted: true };
+      });
+    } catch (error) {
+      throwMappedPrismaError(error);
+    }
+  }
+
   private validateCredentials(credentials: Record<string, unknown>): Record<string, string> {
     const entries = Object.entries(credentials);
     if (!entries.length || entries.length > 50) {

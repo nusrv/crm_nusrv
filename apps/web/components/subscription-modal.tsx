@@ -354,11 +354,27 @@ export function SubscriptionModal({
           metadata: metadata ? (JSON.parse(metadata) as Record<string, unknown>) : undefined,
         }),
       });
-      setMessage('Technical mapping added and audited. No external action was executed.');
+      setMessage('Technical mapping added.');
       await refreshEditing(editing.id);
       event.currentTarget.reset();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Mapping failed.');
+    }
+  }
+
+  const [deletingMapping, setDeletingMapping] = useState<string | null>(null);
+  async function deleteMapping(id: string) {
+    if (!editing || deletingMapping) return;
+    setDeletingMapping(id);
+    try {
+      await apiRequest(`/subscription-connections/${id}`, { method: 'DELETE' });
+      await refreshEditing(editing.id);
+      setError('');
+      setMessage('Technical mapping deleted.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete technical mapping.');
+    } finally {
+      setDeletingMapping(null);
     }
   }
 
@@ -368,7 +384,7 @@ export function SubscriptionModal({
         method: 'PATCH',
         body: JSON.stringify({ active: !mapping.active }),
       });
-      setMessage('Mapping status changed and audited.');
+      setMessage('Mapping status updated.');
       if (editing) await refreshEditing(editing.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Update failed.');
@@ -712,11 +728,12 @@ export function SubscriptionModal({
                             {mapping.active ? 'Disable mapping' : 'Enable mapping'}
                           </button>
                         )}
+                        {canMap && <button className="button-small danger" type="button" disabled={deletingMapping !== null} onClick={() => void deleteMapping(mapping.id)}>Delete</button>}
                       </div>
                     </div>
                   ))
                 ) : (
-                  <p className="muted text-sm">Zero mappings. This is valid.</p>
+                  <p className="muted text-sm">No technical mappings.</p>
                 )}
               </div>
               {canMap && (

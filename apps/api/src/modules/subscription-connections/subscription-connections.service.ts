@@ -107,6 +107,27 @@ export class SubscriptionConnectionsService {
     }
   }
 
+  // Local CRM deletion only; never invokes an external provider.
+  async remove(id: string, context: MutationContext) {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const record = await tx.subscriptionConnection.findUnique({
+          where: { id }, select: { id: true, subscriptionId: true, technicalConnectionId: true },
+        });
+        if (!record) throw new NotFoundException('Subscription connection not found.');
+        await tx.subscriptionConnection.delete({ where: { id } });
+        await this.audit.record({
+          actorType: ActorType.USER, actorId: context.actorId, eventKey: 'subscription_connection.deleted',
+          subjectType: 'SubscriptionConnection', subjectId: id, oldState: record, newState: { deleted: true },
+          ipAddress: context.ipAddress,
+        }, tx);
+        return { id, deleted: true };
+      });
+    } catch (error) {
+      throwMappedPrismaError(error);
+    }
+  }
+
   private async requireParents(subscriptionId: string, connectionId: string): Promise<void> {
     const [subscription, connection] = await Promise.all([
       this.prisma.subscription.findUnique({ where: { id: subscriptionId }, select: { id: true } }),
