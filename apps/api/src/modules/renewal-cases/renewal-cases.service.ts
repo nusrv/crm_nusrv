@@ -94,6 +94,46 @@ export class RenewalCasesService {
     @Optional() private readonly config?: ConfigService,
   ) {}
 
+  async remove(id: string, context: MutationContext) {
+    const initial = await this.prisma.renewalCase.findUnique({ where: { id }, select: { subscriptionId: true } });
+    if (!initial) throw new NotFoundException('Renewal case not found.');
+    return this.prisma.$transaction(async (tx) => {
+      // Same subscription-first ordering as renewal reconciliation and fulfillment.
+      const subscriptions = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM subscriptions WHERE id = ${initial.subscriptionId} FOR UPDATE`;
+      if (!subscriptions.length) throw new NotFoundException('Subscription not found.');
+      const cases = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM renewal_cases WHERE id = ${id} AND subscription_id = ${initial.subscriptionId} FOR UPDATE`;
+      if (!cases.length) throw new NotFoundException('Renewal case not found.');
+      const outbox = await tx.$queryRaw<Array<{ id: string; status: string; smtpUncertain: number | boolean }>>`
+        SELECT id, status, smtp_uncertain AS smtpUncertain FROM communication_outbox WHERE renewal_case_id = ${id} FOR UPDATE`;
+      if (outbox.some(row => row.status === 'PROCESSING')) {
+        throw new ConflictException('A message is currently being sent. Retry deletion after the send attempt finishes.');
+      }
+      const record = await tx.renewalCase.findUnique({ where: { id } });
+      if (!record) throw new NotFoundException('Renewal case not found.');
+      // Retain the independently issued invoice and its immutable snapshots.
+      const invoices = await tx.invoice.updateMany({
+        where: { sourceRenewalCaseId: id },
+        data: { sourceRenewalCaseId: null, renewalOfficialKey: null, revision: { increment: 1 } },
+      });
+      // The canonical EmailMessage, SMTP attempt evidence, audit and thread survive.
+      await tx.communicationOutbox.deleteMany({ where: { renewalCaseId: id } });
+      await tx.renewalHold.deleteMany({ where: { renewalCaseId: id } });
+      await tx.renewalEvaluationDecision.deleteMany({ where: { renewalCaseId: id } });
+      await tx.renewalCase.delete({ where: { id } });
+      // The audit ledger doubles as a durable cycle suppression marker; the subscription
+      // date never changes and a later, different due date remains independently eligible.
+      await this.audit.record({
+        actorType: ActorType.USER, actorId: context.actorId, eventKey: 'renewal.case.deleted',
+        subjectType: 'RenewalCycle', subjectId: `${record.subscriptionId}:${record.dueDate.toISOString().slice(0, 10)}`,
+        oldState: record, newState: { deleted: true }, metadata: {
+          renewalCaseId: id, detachedInvoices: invoices.count,
+          removedOutbox: outbox.map(row => ({ ...row, smtpUncertain: Boolean(row.smtpUncertain) })),
+        }, ipAddress: context.ipAddress,
+      }, tx);
+      return { id, deleted: true };
+    });
+  }
+
   async list(query: RenewalCaseListQueryDto) {
     const now = this.clock.now();
     const search = query.search?.trim();

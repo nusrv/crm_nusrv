@@ -5,11 +5,11 @@ import { RenewalTemplateRenderer } from './renewal-template.renderer';
 
 describe('R6 bounded case-only reconciliation', () => {
   const asOf = new Date('2026-12-03T08:00:00Z');
-  function harness(options: { existing?: boolean; active?: boolean } = {}) {
+  function harness(options: { existing?: boolean; active?: boolean; deleted?: boolean } = {}) {
     const subscription = { id: 'sub-1', startDate: new Date('2025-11-30'), renewalDate: new Date('2026-11-30'), billingFrequency: 'ANNUAL', renewalIntervalMonths: 12 };
     const create = jest.fn(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ id: 'case-1', ...data }));
     const outbox = jest.fn();
-    const tx = { $queryRaw: jest.fn(() => Promise.resolve(options.active === false ? [] : [{ id: subscription.id }])),
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve(options.active === false || options.deleted ? [] : [{ id: subscription.id }])),
       subscription: { findFirst: jest.fn(() => Promise.resolve(subscription)) },
       renewalCase: { findUnique: jest.fn(() => Promise.resolve(options.existing ? { id: 'existing' } : null)), create },
       communicationOutbox: { create: outbox } };
@@ -29,7 +29,7 @@ describe('R6 bounded case-only reconciliation', () => {
     expect(h.audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'renewal.case.created' }), expect.anything());
   });
   it('skips existing and newly inactive candidates', async () => {
-    for (const options of [{ existing: true }, { active: false }]) {
+    for (const options of [{ existing: true }, { active: false }, { deleted: true }]) {
       const h = harness(options);
       await expect(h.engine.reconcileCases({ asOf })).resolves.toEqual({ casesCreated: 0, limitReached: false });
       expect(h.create).not.toHaveBeenCalled();

@@ -166,6 +166,8 @@ export function RenewalCasesManager() {
   const [reconcileJobId, setReconcileJobId] = useState<string | null>(null);
   const [reconcileSubmitting, setReconcileSubmitting] = useState(false);
   const reconcileLock = useRef(false);
+  const deleteLock = useRef(false);
+  const [deleting, setDeleting] = useState(false);
   const reconcileDeadline = useRef(0);
 
   const hasFilters = Boolean(
@@ -306,6 +308,31 @@ export function RenewalCasesManager() {
   async function handleDetailChanged() {
     await load();
     await loadSummary();
+  }
+
+  async function deleteRenewal(id: string) {
+    if (!canManage || deleteLock.current) return;
+    deleteLock.current = true;
+    setDeleting(true);
+    setNotice('');
+    setError('');
+    try {
+      await apiRequest(`/renewal-cases/${id}`, { method: 'DELETE' });
+      setCases(current => current.filter(row => row.id !== id));
+      if (detailCaseId === id) {
+        setDetailCaseId(null);
+        const url = new URL(window.location.href);
+        url.searchParams.delete('case');
+        window.history.replaceState(null, '', url);
+      }
+      setNotice('Renewal deleted. The subscription and invoices are unchanged.');
+      await handleDetailChanged().catch(() => setError('Renewal deleted, but the list could not be refreshed.'));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete renewal.');
+    } finally {
+      deleteLock.current = false;
+      setDeleting(false);
+    }
   }
 
   async function refreshRenewals() {
@@ -593,6 +620,7 @@ export function RenewalCasesManager() {
                     >
                       View
                     </button>
+                    {canManage && <button className="button-small danger" type="button" disabled={deleting} onClick={() => void deleteRenewal(renewalCase.id)}>Delete</button>}
                     {canManage && !historicalCycle && ['UPCOMING', 'REMINDER_CYCLE', 'AWAITING_CUSTOMER'].includes(renewalCase.status) && !renewalCase.clarificationPending && (
                       <button className="button-small" type="button" onClick={() => { setPrepareOnOpen(true); setDetailCaseId(renewalCase.id); }}>Prepare Reminder</button>
                     )}

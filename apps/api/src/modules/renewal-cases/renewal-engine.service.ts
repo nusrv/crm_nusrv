@@ -110,12 +110,20 @@ export class RenewalEngineService {
       AND NOT EXISTS (
         SELECT 1 FROM renewal_cases r WHERE r.subscription_id = s.id AND r.due_date = s.renewal_date
       )
+      AND NOT EXISTS (
+        SELECT 1 FROM audit_events a
+        WHERE a.subject_type = 'RenewalCycle'
+          AND a.subject_id = CONCAT(s.id, ':', DATE_FORMAT(s.renewal_date, '%Y-%m-%d'))
+          AND a.event_key = 'renewal.case.deleted'
+      )
       ORDER BY s.renewal_date ASC, s.id ASC LIMIT ${RECONCILE_LIMIT + 1}`;
     let casesCreated = 0;
     for (const candidate of candidates.slice(0, RECONCILE_LIMIT)) {
       try {
         const created = await this.prisma.$transaction(async (tx) => {
-          const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id WHERE s.id = ${candidate.id} AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' AND s.renewal_date <= ${horizon} FOR UPDATE`;
+          const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id LEFT JOIN audit_events a ON a.subject_type = 'RenewalCycle'
+            AND a.subject_id = CONCAT(s.id, ':', DATE_FORMAT(s.renewal_date, '%Y-%m-%d'))
+            AND a.event_key = 'renewal.case.deleted' WHERE s.id = ${candidate.id} AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' AND s.renewal_date <= ${horizon} AND a.id IS NULL FOR UPDATE`;
           if (!locked.length) return false;
           const subscription = await tx.subscription.findFirst({
             where: { id: candidate.id, status: SubscriptionStatus.ACTIVE, customer: { status: CustomerStatus.ACTIVE }, renewalDate: { lte: horizon } },
@@ -194,10 +202,11 @@ export class RenewalEngineService {
       const ensured = await this.ensureCase(subscription, options, asOf);
       if (!ensured) continue; // Changed/inactive subscription; the next reconciliation uses the current cycle.
       if (ensured.created) summary.casesCreated += 1;
-      const renewalCase = await this.prisma.renewalCase.findUniqueOrThrow({
+      const renewalCase = await this.prisma.renewalCase.findUnique({
         where: { id: ensured.id },
         include: { holds: { where: { active: true }, orderBy: { createdAt: 'desc' } } },
       });
+      if (!renewalCase) continue; // Deleted after case enrollment.
       const daysBeforeDue = this.businessTime.daysUntil(subscription.renewalDate, asOf);
       const customerRule = resolveApplicableCustomerMilestone(reminderRules, daysBeforeDue);
       const internalRules = notificationRules.filter(
@@ -458,7 +467,10 @@ export class RenewalEngineService {
         // Lock and validate the current cycle before creating any historical record.
         const locked = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id
-          WHERE s.id = ${subscription.id} AND s.status = 'ACTIVE' AND c.status = 'ACTIVE'
+          LEFT JOIN audit_events a ON a.subject_type = 'RenewalCycle'
+            AND a.subject_id = CONCAT(s.id, ':', DATE_FORMAT(s.renewal_date, '%Y-%m-%d'))
+            AND a.event_key = 'renewal.case.deleted'
+          WHERE s.id = ${subscription.id} AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' AND a.id IS NULL
           AND s.renewal_date = ${subscription.renewalDate} AND s.start_date = ${subscription.startDate}
           AND s.billing_frequency = ${subscription.billingFrequency}
           AND s.renewal_interval_months <=> ${subscription.renewalIntervalMonths}
@@ -499,7 +511,9 @@ export class RenewalEngineService {
     const idempotencyKey = this.idempotencyKey(input.idempotencyParts);
     const outboxId = randomUUID();
     try {
-      await this.prisma.$transaction(async (tx) => {
+      const queued = await this.prisma.$transaction(async (tx) => {
+        const present = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM renewal_cases WHERE id = ${input.renewalCaseId} FOR UPDATE`;
+        if (!present.length) return false;
         await this.audit.record(
           {
             actorType: input.options.actorId ? ActorType.USER : ActorType.SYSTEM,
@@ -562,8 +576,9 @@ export class RenewalEngineService {
             data: { status: RenewalCaseStatus.REMINDER_CYCLE },
           });
         }
+        return true;
       });
-      return true;
+      return queued;
     } catch (error) {
       if (!this.isUniqueViolation(error)) throw error;
       await this.recordDecision(
@@ -589,7 +604,9 @@ export class RenewalEngineService {
   ): Promise<boolean> {
     const decisionKey = this.idempotencyKey([renewalCaseId, decisionSeed]);
     try {
-      await this.prisma.$transaction(async (tx) => {
+      const recorded = await this.prisma.$transaction(async (tx) => {
+        const present = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM renewal_cases WHERE id = ${renewalCaseId} FOR UPDATE`;
+        if (!present.length) return false;
         const decision = await tx.renewalEvaluationDecision.create({
           data: { renewalCaseId, decisionKey, outcome, daysBeforeDue, reason },
         });
@@ -610,8 +627,9 @@ export class RenewalEngineService {
           },
           tx,
         );
+        return true;
       });
-      return true;
+      return recorded;
     } catch (error) {
       if (this.isUniqueViolation(error)) return false;
       throw error;

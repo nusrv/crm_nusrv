@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ManualRenewalService } from './manual-renewal.service';
-import { BadRequestException, Body, Controller, Get, Ip, Param, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Ip, Param, Post, Query, Req } from '@nestjs/common';
 import type { AuthenticatedRequest } from '../../identity/auth-user';
 import { Roles } from '../../identity/roles.decorator';
 import { CreateRenewalHoldDto, RenewalCaseListQueryDto } from './renewal-cases.dto';
@@ -65,6 +65,12 @@ export class RenewalCasesController {
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.renewalCases.findOne(id);
+  }
+
+  @Roles('ADMIN')
+  @Delete(':id')
+  remove(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    return this.renewalCases.remove(id, { actorId: req.user.id, ipAddress: ip });
   }
 
   @Roles('ADMIN')
