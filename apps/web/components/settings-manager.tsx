@@ -67,6 +67,8 @@ interface MailChannelStatus {
 }
 
 interface HealthOverview {
+  workerObservations?: Array<{ channel: string; state: string; observedAt: string | null }>;
+  apiMaintenancePaused?: boolean;
   mail: Array<{
     mailConfigurationId: string;
     scope: string;
@@ -93,7 +95,7 @@ function aiProviderLabel(id: string): string {
 }
 
 const EFFECTIVE_STATUS_LABEL: Record<MailChannelStatus['effective'], string> = {
-  READY: 'Ready',
+  READY: 'Configured / enabled (API view)',
   PAUSED_FOR_MAINTENANCE: 'Paused for deployment maintenance',
   NOT_CONFIGURED: 'Not configured',
   DISABLED: 'Disabled in Settings',
@@ -748,9 +750,18 @@ function IntegrationHealthSection() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    void apiRequest<HealthOverview>('/settings/health')
-      .then(setOverview)
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Load failed.'));
+    let disposed = false;
+    let busy = false;
+    const refresh = async () => {
+      if (busy || disposed) return;
+      busy = true;
+      try { const value = await apiRequest<HealthOverview>('/settings/health'); if (!disposed) { setOverview(value); setError(''); } }
+      catch (cause: unknown) { if (!disposed) setError(cause instanceof Error ? cause.message : 'Load failed.'); }
+      finally { busy = false; }
+    };
+    void refresh();
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 30000);
+    return () => { disposed = true; clearInterval(timer); };
   }, []);
 
   if (!overview) return <Notice message={error} />;
@@ -758,6 +769,12 @@ function IntegrationHealthSection() {
   return (
     <section className="panel table-wrap">
       <Notice message={error} />
+      <div className="space-y-1 mb-4">
+        <h3 className="font-medium">Independent worker cycle observations</h3>
+        <p className="text-sm muted">API maintenance: {overview.apiMaintenancePaused === undefined ? 'Unknown' : overview.apiMaintenancePaused ? 'Paused' : 'Not paused'}. A recent cycle is not proof of SMTP acceptance or delivery.</p>
+        {overview.workerObservations?.map(item => <p className="text-sm" key={item.channel}>{item.channel === 'REMINDER' ? 'Reminder dispatch' : item.channel === 'OPERATOR_REPLY' ? 'Operator replies' : 'Inbound IMAP'}: {item.state.replaceAll('_', ' ')}{item.observedAt ? ' · ' + new Date(item.observedAt).toLocaleString() : ''}{item.state === 'PAUSED' && overview.apiMaintenancePaused === false ? ' — API/worker maintenance mismatch' : ''}</p>)}
+        {!overview.workerObservations && <p className="muted text-sm">No worker observation available.</p>}
+      </div>
       <table>
         <thead>
           <tr>

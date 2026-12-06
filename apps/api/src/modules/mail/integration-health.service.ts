@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../database/prisma.service';
 import { mailWorkersPaused } from './mail-worker-maintenance';
+import { readMailWorkerObservations, type WorkerObservation } from './mail-worker-observation.service';
 import { IntegrationKind } from '../../generated/prisma/enums';
 import { AiSettingsResolverService } from '../ai/ai-settings-resolver.service';
 import { resolveImapAdapterCapability, resolveSmtpAdapterCapability, type MailAdapterCapability } from './deployment-mail-capability';
@@ -76,6 +77,8 @@ export interface EvidenceSourceInventory {
 }
 
 export interface IntegrationHealthOverview {
+  workerObservations: WorkerObservation[];
+  apiMaintenancePaused: boolean;
   mail: MailIntegrationHealth[];
   ai: { provider: string; model: string | null; health: LatestHealthEvent | null };
 }
@@ -237,6 +240,8 @@ export class IntegrationHealthService {
 
     return {
       mail,
+      workerObservations: await readMailWorkerObservations(this.prisma),
+      apiMaintenancePaused: paused,
       ai: {
         provider: aiSettings.provider,
         model: aiSettings.model,

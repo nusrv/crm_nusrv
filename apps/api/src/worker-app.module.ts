@@ -32,6 +32,7 @@ import { MAIL_QUEUE } from './modules/mail/mail-queue.constants';
 import { MAIL_TRANSPORT, type MailTransport } from './modules/mail/mail-transport';
 import { MailThreadResolutionService } from './modules/mail/mail-thread-resolution.service';
 import { MailWorker } from './modules/mail/mail.worker';
+import { MailWorkerObservationService } from './modules/mail/mail-worker-observation.service';
 import { MAILBOX_READER_FACTORY, type MailboxReaderFactory } from './modules/mail/mailbox-reader';
 import { MicrosoftOAuthTokenProvider } from './modules/mail/microsoft-oauth-token-provider';
 import { MockMailboxReaderFactory } from './modules/mail/mock-mailbox-reader-factory';
@@ -103,6 +104,7 @@ import { TimeModule } from './time/time.module';
         return resolveSmtpAdapterCapability(config) === 'MOCK' ? mock : smtp;
       },
     },
+    MailWorkerObservationService,
     MailWorker,
     MailInboundSenderResolutionService,
     MailInboundCorrelationService,

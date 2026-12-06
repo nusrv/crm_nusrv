@@ -1,3 +1,5 @@
+import { Optional } from '@nestjs/common';
+import { MailWorkerObservationService } from './mail-worker-observation.service';
 import { ConfigService } from '@nestjs/config';
 import { mailWorkersPaused, pausedInboundBatch } from './mail-worker-maintenance';
 import { Logger } from '@nestjs/common';
@@ -15,7 +17,7 @@ import type { ImapSyncJobData } from './mail-imap-queue.service';
  * lease/CAS). */
 @Processor(IMAP_QUEUE, { concurrency: 1 })
 export class MailImapWorker extends WorkerHost {
-  constructor(private readonly ingest: MailInboundIngestService, private readonly sent: MailSentObservationService, private readonly config: ConfigService = new ConfigService()) {
+  constructor(private readonly ingest: MailInboundIngestService, private readonly sent: MailSentObservationService, private readonly config: ConfigService = new ConfigService(), @Optional() private readonly observation?: MailWorkerObservationService) {
     super();
   }
 
@@ -23,9 +25,13 @@ export class MailImapWorker extends WorkerHost {
     if (job.name !== IMAP_SYNC_JOB) {
       throw new Error(`Unsupported IMAP job: ${job.name}.`);
     }
-    if (mailWorkersPaused(this.config.get<string>('MAIL_WORKERS_PAUSED'))) return pausedInboundBatch();
-    const result = await this.ingest.syncAll();
-    await this.sent.syncEnabled().catch(() => new Logger(MailImapWorker.name).warn('Sent observation cycle failed.'));
-    return result;
+    const paused = mailWorkersPaused(this.config.get<string>('MAIL_WORKERS_PAUSED'));
+    const work = async () => {
+      if (paused) return pausedInboundBatch();
+      const result = await this.ingest.syncAll();
+      await this.sent.syncEnabled().catch(() => new Logger(MailImapWorker.name).warn('Sent observation cycle failed.'));
+      return result;
+    };
+    return this.observation ? this.observation.run('IMAP', paused, work) : work();
   }
 }

@@ -1929,3 +1929,12 @@ model MailSentConnectionEpoch {
 
   @@map("mail_sent_connection_epochs")
 }
+
+// Latest independently observed worker cycle; not an SMTP acceptance or liveness guarantee.
+model MailWorkerObservation {
+  channel String @id @db.VarChar(32)
+  token String @db.VarChar(36)
+  state String @db.VarChar(32)
+  observedAt DateTime @map("observed_at")
+  @@map("mail_worker_observations")
+}

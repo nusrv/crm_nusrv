@@ -16,18 +16,22 @@ export function projectReminderState(
   acceptedAt: Date | null,
   replies: ReplyRow[],
   maintenancePaused: boolean,
+  workerState?: string,
 ): { state: ReminderState; explanation: string } {
   const result = (state: ReminderState, explanation: string) => ({ state, explanation });
   if (!latest) return result('NOT_SENT', 'No manual reminder recorded.');
   if (latest.smtpUncertain) return result('UNCERTAIN', 'SMTP outcome uncertain. Review evidence before any resend.');
   switch (latest.status) {
     case 'QUEUED':
-      if (maintenancePaused) return result('BLOCKED', 'API reports deployment maintenance paused; worker state is not independently verified.');
+      if (workerState === 'PAUSED') return result('BLOCKED', 'Mail worker reported deployment maintenance paused.');
+      if (maintenancePaused) return result('BLOCKED', 'API reports deployment maintenance paused; inspect worker observation for agreement.');
       if (latest.lastError?.startsWith('mail_configuration_unusable:')) return result('BLOCKED', 'Mailbox configuration prevents dispatch. Open communication history for details.');
       if (latest.lastError === 'queued_before_mailbox_activation_review_required') return result('BLOCKED', 'Queued before mailbox activation. Review required.');
       if (latest.smtpRetrySafe && latest.attempts > 0) return result('RETRY_PENDING', 'Waiting for a safe retry.');
       if (latest.lastError) return result('BLOCKED', 'Dispatch deferred. Open communication history for details.');
-      return result('QUEUED', 'Waiting for queue processing; worker readiness is not independently verified.');
+      if (workerState === 'FAILED') return result('BLOCKED', 'The most recently observed mail worker cycle failed. Inspect Integration Health.');
+      if (workerState === 'NO_RECENT_REPORT') return result('QUEUED', 'Waiting for queue processing; no recent worker cycle reported.');
+      return result('QUEUED', 'Waiting for queue processing. Inspect Integration Health for worker observations.');
     case 'PROCESSING': return result('SENDING', 'Processing claimed. SMTP acceptance is not yet confirmed.');
     case 'FAILED': return result('FAILED', 'Dispatch failed. Review communication history.');
     case 'CANCELLED': return result('CANCELLED', 'Dispatch cancelled. Review communication history.');

@@ -1,6 +1,7 @@
 import { summarizeSmtpEvidence } from '../mail/smtp-evidence-summary';
 import { projectReminderState } from './reminder-state';
 import { mailWorkersPaused } from '../mail/mail-worker-maintenance';
+import { readMailWorkerObservations } from '../mail/mail-worker-observation.service';
 import { ConfigService } from '@nestjs/config';
 import { proposedRenewalPeriod } from './renewal-period';
 import { lockAcceptedRenewal } from './accepted-renewal-invoice';
@@ -148,13 +149,14 @@ export class RenewalCasesService {
       }),
       this.prisma.renewalCase.count({ where }),
     ]);
-    const summaries = await this.reminderSummaries(data.map(row => row.id));
+    const [summaries, observations] = await Promise.all([this.reminderSummaries(data.map(row => row.id)), readMailWorkerObservations(this.prisma)]);
+    const worker = observations.find(item => item.channel === 'REMINDER');
     return { data: data.map(row => {
       const summary = summaries.get(row.id);
       const latest = row.communicationOutbox[0];
       const acceptedAt = latest && summary?.latestId === latest.id ? summary.latestAcceptedAt : null;
       const reminderState = projectReminderState(latest, acceptedAt ?? null, row.emailMessages,
-        mailWorkersPaused(this.config?.get<string>('MAIL_WORKERS_PAUSED')));
+        mailWorkersPaused(this.config?.get<string>('MAIL_WORKERS_PAUSED')), worker?.state);
       // Detailed error text is retained in communication history, not the list.
       const communicationOutbox = row.communicationOutbox.map(({ status, queuedAt, audience, smtpUncertain }) => ({ status, queuedAt, audience, smtpUncertain }));
       return { ...row, communicationOutbox, unreadReplyCount: row._count.emailMessages,
