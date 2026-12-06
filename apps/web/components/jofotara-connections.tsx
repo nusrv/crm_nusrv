@@ -19,6 +19,7 @@ export function JoFotaraConnections({ entityId }: { entityId: string }) {
   const [items, setItems] = useState<Connection[]>([]);
   const [editing, setEditing] = useState<Connection | null>(null);
   const [error, setError] = useState('');
+  const [deleting, setDeleting] = useState<string | null>(null);
   const load = useCallback(
     async () =>
       setItems(
@@ -31,6 +32,21 @@ export function JoFotaraConnections({ entityId }: { entityId: string }) {
       .then(setItems)
       .catch(() => setError('Unable to load JoFotara connections.'));
   }, [entityId]);
+  async function deleteConnection(id: string) {
+    if (deleting) return;
+    setDeleting(id);
+    try {
+      await apiRequest(`/billing-entities/${entityId}/jofotara-connections/${id}`, { method: 'DELETE' });
+      if (editing?.id === id) setEditing(null);
+      await load();
+      setError('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete connection.');
+    } finally {
+      setDeleting(null);
+    }
+  }
+
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
@@ -93,6 +109,7 @@ export function JoFotaraConnections({ entityId }: { entityId: string }) {
               Edit / replace credentials
             </button>
           )}
+          {can('ADMIN') && <button className="button-secondary danger" type="button" disabled={deleting !== null} onClick={() => void deleteConnection(c.id)}>Delete</button>}
         </div>
       ))}
       {can('ADMIN') && (

@@ -1,5 +1,5 @@
 import { SecretEncryptionService } from '../../security/secret-encryption.service';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service';
 import type { MutationContext } from '../../common/mutation-context';
 import { throwMappedPrismaError } from '../../common/prisma-errors';
@@ -115,6 +115,47 @@ export class BillingEntitiesService {
           tx,
         );
         return entity;
+      });
+    } catch (error) {
+      throwMappedPrismaError(error);
+    }
+  }
+
+  async remove(id: string, context: MutationContext) {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM billing_entities WHERE id = ${id} FOR UPDATE`;
+        const record = await tx.billingEntity.findUnique({ where: { id }, select: { ...safeSelect, lastInvoiceCounter: true } });
+        if (!record) throw new NotFoundException('Billing entity not found.');
+        if (record._count.customers || await tx.invoice.count({ where: { billingEntityId: id } })) {
+          throw new ConflictException('This issuer has customers or invoices. Delete or reassign those records separately first.');
+        }
+        if (await tx.mailConfiguration.count({ where: { billingEntityId: id } }) ||
+            await tx.joFotaraConnection.count({ where: { billingEntityId: id } })) {
+          throw new ConflictException('Remove this issuer’s mail and invoicing connections first.');
+        }
+        if (await tx.legacyImportRow.count({ where: { billingEntityId: id } })) {
+          throw new ConflictException('This issuer is referenced by import history.');
+        }
+        const sequence = await tx.customerCodeSequence.findUnique({ where: { billingEntityId: id } });
+        const usedInvoiceSequences = await tx.invoiceSequence.count({ where: { billingEntityId: id, lastValue: { gt: 0 } } });
+        // Do not reset previously issued numbers by deleting the counter and recreating its issuer.
+        if ((sequence?.lastValue ?? 0) > 0 || record.lastInvoiceCounter > 0n || usedInvoiceSequences) {
+          throw new ConflictException('This issuer has issued customer or invoice numbers. Keep it inactive to preserve numbering history.');
+        }
+        await tx.invoiceBrandingProfile.deleteMany({ where: { billingEntityId: id } });
+        await tx.invoiceBrandingAsset.deleteMany({ where: { billingEntityId: id } });
+        await tx.invoiceSequence.deleteMany({ where: { billingEntityId: id } });
+        await tx.customerCodeSequence.deleteMany({ where: { billingEntityId: id } });
+        await tx.billingEntity.delete({ where: { id } });
+        // Explicit safe fields only; never log financial secrets or a BigInt counter.
+        await this.audit.record({
+          actorType: ActorType.USER, actorId: context.actorId, eventKey: 'billing_entity.deleted',
+          subjectType: 'BillingEntity', subjectId: id,
+          oldState: { id, code: record.code, name: record.name }, newState: { deleted: true },
+          ipAddress: context.ipAddress,
+        }, tx);
+        return { id, deleted: true };
       });
     } catch (error) {
       throwMappedPrismaError(error);

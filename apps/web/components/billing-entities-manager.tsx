@@ -43,6 +43,23 @@ export function BillingEntitiesManager() {
     );
   }, []);
 
+  const [deleting, setDeleting] = useState<string | null>(null);
+  async function deleteEntity(id: string) {
+    if (deleting) return;
+    setDeleting(id);
+    setError('');
+    setMessage('');
+    try {
+      await apiRequest(`/billing-entities/${id}`, { method: 'DELETE' });
+      await load();
+      setMessage('Billing entity deleted.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to delete billing entity.');
+    } finally {
+      setDeleting(null);
+    }
+  }
+
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -222,6 +239,7 @@ export function BillingEntitiesManager() {
                       Edit
                     </button>
                   )}
+                  {can('ADMIN') && <button className="button-small danger" type="button" disabled={deleting !== null} onClick={() => void deleteEntity(item.id)}>Delete</button>}
                 </td>
               </tr>
             ))}

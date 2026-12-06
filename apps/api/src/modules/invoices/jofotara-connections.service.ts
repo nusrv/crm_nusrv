@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { SecretEncryptionService } from '../../security/secret-encryption.service';
 import { AuditService } from '../../audit/audit.service';
@@ -105,6 +105,25 @@ export class JoFotaraConnectionsService {
         tx,
       );
       return connectionView(c);
+    });
+  }
+
+  async remove(billingEntityId: string, id: string, context: MutationContext) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM billing_entities WHERE id = ${billingEntityId} FOR UPDATE`;
+      const record = await tx.joFotaraConnection.findFirst({ where: { id, billingEntityId } });
+      if (!record) throw new NotFoundException('Connection not found in this billing entity.');
+      if (await tx.fawtaraSubmission.count({ where: { joFotaraConnectionId: id } }) ||
+          await tx.invoice.count({ where: { selectedConnectionId: id } })) {
+        throw new ConflictException('This connection is referenced by invoices. Keep it disabled to preserve invoice history.');
+      }
+      await tx.joFotaraConnection.delete({ where: { id } });
+      await this.audit.record({
+        actorType: ActorType.USER, actorId: context.actorId, eventKey: 'jofotara.connection_deleted',
+        subjectType: 'JoFotaraConnection', subjectId: id, oldState: connectionView(record),
+        newState: { deleted: true }, ipAddress: context.ipAddress,
+      }, tx);
+      return { id, deleted: true };
     });
   }
 }

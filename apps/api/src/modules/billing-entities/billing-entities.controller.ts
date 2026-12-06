@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Ip, Param, Patch, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Ip, Param, Patch, Post, Req } from '@nestjs/common';
 import type { AuthenticatedRequest } from '../../identity/auth-user';
 import { Roles } from '../../identity/roles.decorator';
 import { CreateBillingEntityDto, UpdateBillingEntityDto } from './billing-entities.dto';
@@ -37,5 +37,11 @@ export class BillingEntitiesController {
     @Ip() ip: string,
   ) {
     return this.entities.update(id, input, { actorId: req.user.id, ipAddress: ip });
+  }
+
+  @Roles('ADMIN')
+  @Delete(':id')
+  remove(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Ip() ip: string) {
+    return this.entities.remove(id, { actorId: req.user.id, ipAddress: ip });
   }
 }

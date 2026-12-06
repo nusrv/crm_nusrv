@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Ip, Param, Patch, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Ip, Param, Patch, Post, Req } from '@nestjs/common';
 import { Roles } from '../../identity/roles.decorator';
 import type { AuthenticatedRequest } from '../../identity/auth-user';
 import { JoFotaraConnectionsService } from './jofotara-connections.service';
@@ -25,5 +25,11 @@ export class JoFotaraConnectionsController {
     @Ip() ip: string,
   ) {
     return this.service.save(entityId, id, input, { actorId: req.user.id, ipAddress: ip });
+  }
+  @Delete(':id') @Roles('ADMIN') remove(
+    @Param('entityId') entityId: string, @Param('id') id: string,
+    @Req() req: AuthenticatedRequest, @Ip() ip: string,
+  ) {
+    return this.service.remove(entityId, id, { actorId: req.user.id, ipAddress: ip });
   }
 }
