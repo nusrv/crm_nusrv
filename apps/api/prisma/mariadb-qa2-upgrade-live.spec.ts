@@ -32,7 +32,7 @@ const ids = {
   sub: randomUUID(), staff: randomUUID(), batch: randomUUID(), mailbox: randomUUID(),
   thread: randomUUID(), message: randomUUID(), asset: randomUUID(), invoice: randomUUID(),
   submissionUuid: randomUUID(), connection: randomUUID(), submission: randomUUID(),
-  template: randomUUID(), rule: randomUUID(),
+  template: randomUUID(), rule: randomUUID(), review: randomUUID(), newReview: randomUUID(),
 };
 const logo = Buffer.from('synthetic historical branding bytes');
 const hash = createHash('sha256').update(logo).digest('hex');
@@ -71,6 +71,10 @@ async function populateOldSchema(db: Connection): Promise<void> {
     to_addresses_json, body_text, occurred_at, mail_configuration_id, updated_at)
     VALUES (?, ?, ?, 'INBOUND', 'Historical thread', 'qa2-buyer@example.test', ?, ?, NOW(3), ?, NOW(3))`,
     [ids.message, ids.thread, ids.customer, JSON.stringify(['qa2@example.test']), messageBody, ids.mailbox]);
+  await db.query(`INSERT INTO mail_dsn_reviews (id, identity_key, mail_configuration_id, folder, uid_validity, uid,
+    reason, source_sha256, subject, from_address, body_text, occurred_at)
+    VALUES (?, ?, ?, 'INBOX', 7, 42, 'REPORT_SHAPED', ?, 'Historical review', 'reports@example.test', ?, NOW(3))`,
+    [ids.review, 'fixture:' + ids.review, ids.mailbox, hash, messageBody]);
   await db.query(`INSERT INTO invoice_branding_assets (id, billing_entity_id, sha256, mime_type, bytes)
     VALUES (?, ?, ?, 'image/png', ?)`, [ids.asset, ids.issuer, hash, logo]);
   await db.query(`INSERT INTO jofotara_connections (id, billing_entity_id, display_name, income_source_sequence, enabled, updated_at)
@@ -151,6 +155,23 @@ liveDescribe('QA2 populated historical schema upgrade', () => {
       currency: 'QZX', currencyDefinitionCode: 'QZX', serviceTypeId: ids.type,
     });
 
+    // The old append-only review trigger must not prevent a populated upgrade;
+    // both old and newly captured evidence must retain the original mailbox label.
+    expect(await prisma.mailDsnReview.findUniqueOrThrow({ where: { id: ids.review } })).toMatchObject({
+      mailConfigurationId: ids.mailbox, mailConfigurationLiveId: ids.mailbox,
+      mailConfigurationLabelSnapshot: 'Historical mailbox', sourceSha256: hash, bodyText: messageBody,
+    });
+    await prisma.mailDsnReview.create({ data: {
+      id: ids.newReview, identityKey: 'fixture:' + ids.newReview, mailConfigurationId: ids.mailbox,
+      folder: 'INBOX', uidValidity: 7n, uid: 43n, reason: 'REPORT_SHAPED', sourceSha256: hash,
+      subject: 'New review', fromAddress: 'reports@example.test', bodyText: messageBody, occurredAt: new Date(),
+    } });
+    expect(await prisma.mailDsnReview.findUniqueOrThrow({ where: { id: ids.newReview } })).toMatchObject({
+      mailConfigurationLiveId: ids.mailbox, mailConfigurationLabelSnapshot: 'Historical mailbox',
+    });
+    await expect(prisma.mailDsnReview.update({ where: { id: ids.review }, data: { bodyText: 'tampered' } })).rejects.toThrow();
+    await expect(prisma.mailDsnReview.update({ where: { id: ids.review }, data: { mailConfigurationLiveId: null } })).rejects.toThrow();
+    await expect(prisma.mailDsnReview.delete({ where: { id: ids.review } })).rejects.toThrow();
     const audit = new AuditService(prisma as never);
     const ctx = { actorId: ids.staff };
     await new RenewalConfigurationService(prisma as never, audit, new RenewalTemplateRenderer()).removeTemplate(ids.template, ctx);
@@ -194,6 +215,13 @@ liveDescribe('QA2 populated historical schema upgrade', () => {
     });
     expect(await prisma.billingEntity.findUnique({ where: { id: ids.issuer } })).toBeNull();
     expect(await prisma.mailConfiguration.findUnique({ where: { id: ids.mailbox } })).toBeNull();
+    for (const id of [ids.review, ids.newReview]) {
+      const review = await prisma.mailDsnReview.findUniqueOrThrow({ where: { id } });
+      expect(review).toMatchObject({ mailConfigurationId: ids.mailbox, mailConfigurationLiveId: null,
+        mailConfigurationLabelSnapshot: 'Historical mailbox', sourceSha256: hash, bodyText: messageBody });
+      await expect(prisma.mailDsnReview.update({ where: { id }, data: { subject: 'tampered' } })).rejects.toThrow();
+      await expect(prisma.mailDsnReview.delete({ where: { id } })).rejects.toThrow();
+    }
     expect(await prisma.joFotaraConnection.findUnique({ where: { id: ids.connection } })).toBeNull();
     expect(await prisma.user.findUnique({ where: { id: ids.staff } })).toBeNull();
 
