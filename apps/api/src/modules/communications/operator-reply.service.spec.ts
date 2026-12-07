@@ -33,6 +33,8 @@ function harness(overrides: {
   threadingCandidates?: Array<{ externalMessageId: string | null; references: string | null }>;
   resolvedRecipient?: { email: string; source: string } | null;
   mailConfigUsable?: boolean;
+  mailboxRemovedBeforeQueue?: boolean;
+  bindingChangedBeforeQueue?: boolean;
   /** Rows already persisted for a (actorId, idempotencyKey) pair — the composite-unique lookup key. */
   existingRows?: ExistingRow[];
   /** 'P2002': every create() attempt throws the clean unique-constraint error.
@@ -72,7 +74,8 @@ function harness(overrides: {
   });
   const communicationThreadUpdate = jest.fn(() => Promise.resolve({}));
   const tx = {
-    $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : [{ id: 'thread-1' }])),
+    $queryRaw: jest.fn((strings: TemplateStringsArray, id: string) => Promise.resolve(strings.join('').includes('FROM users u') ? [{ id, displayName: 'Operator' }] : overrides.bindingChangedBeforeQueue && strings.join('').includes('FROM customers') ? [] : [{ id: 'thread-1' }])),
+    mailConfiguration: { findUnique: jest.fn(() => Promise.resolve(overrides.mailboxRemovedBeforeQueue ? null : thread?.mailConfiguration)) },
     emailMessage: { create: emailMessageCreate },
     operatorReplyOutbox: { create: outboxCreate },
     communicationThread: { update: communicationThreadUpdate },
@@ -148,6 +151,17 @@ describe('OperatorReplyService (§8-§11/§15/§16)', () => {
     expect(emailData.renewalCaseId).toBe('case-1');
     const auditCall = auditRecord.mock.calls[0]![0];
     expect(auditCall.eventKey).toBe('communication.reply.queued');
+  });
+
+  it.each([
+    { mailboxRemovedBeforeQueue: true },
+    { bindingChangedBeforeQueue: true },
+  ])('does not persist a reply if its mailbox or issuer changed before queueing', async (overrides) => {
+    const { service, emailMessageCreate, outboxCreate } = harness(overrides);
+    await expect(service.queueReply({ threadId: 'thread-1', actorId: 'user-1', idempotencyKey: 'stale-reply', bodyText: 'Reply' }))
+      .rejects.toThrow('changed');
+    expect(emailMessageCreate).not.toHaveBeenCalled();
+    expect(outboxCreate).not.toHaveBeenCalled();
   });
 
   it('P1 manual reply creation ignores automatic-send cutover while still resolving its pinned mailbox', async () => {
