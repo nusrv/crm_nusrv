@@ -2,6 +2,8 @@ import { requireCurrentOperator } from '../../identity/current-operator';
 import { deleteLockedOutboxRows, isDeletedOutboxRequest, type LockedOutboxRow } from '../mail/local-outbox-deletion';
 import { summarizeSmtpEvidence } from '../mail/smtp-evidence-summary';
 import { outboundMailboxEvidence } from '../mail/outbound-mailbox-evidence';
+import { lockOutboundMailbox } from '../mail/outbound-mailbox-fence';
+import type { MailConfiguration } from '../../generated/prisma/client';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../database/prisma.service';
@@ -217,8 +219,7 @@ export class OperatorReplyService {
     try {
       const created = await this.prisma.$transaction(async (tx) => {
         await requireCurrentOperator(tx, input.actorId);
-        const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM communication_threads WHERE id = ${thread.id} FOR UPDATE`;
-        if (!parent.length) throw new NotFoundException('Communication thread not found.');
+        await this.lockReplyBinding(tx, thread.id, thread.customerId!, configResolution.config, resolvedRecipient.email);
         if (await isDeletedOutboxRequest(tx, 'OperatorReplyOutbox', input.idempotencyKey, input.actorId)) {
           throw new ConflictException('This sending request was deleted. Prepare a new reply.');
         }
@@ -297,6 +298,23 @@ export class OperatorReplyService {
    * idempotent retry apart from a client bug reusing the same key for a genuinely different
    * request (§ contract audit — subject is now part of that equivalence check, see
    * resolveExisting()'s own doc comment). */
+  private async lockReplyBinding(tx: Prisma.TransactionClient, threadId: string, customerId: string, mailbox: MailConfiguration, recipient: string) {
+    // Same mailbox -> customer -> thread order as the send/retirement fence.
+    if (await lockOutboundMailbox(tx, mailbox) !== 'CURRENT')
+      throw new ConflictException('Reply mailbox changed. Reload the conversation.');
+    const customer = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM customers WHERE id = ${customerId}
+        AND billing_entity_id = ${mailbox.billingEntityId} AND billing_entity_live_id = billing_entity_id FOR UPDATE`;
+    if (!customer.length) throw new ConflictException('Reply customer or issuer changed. Reload the conversation.');
+    const thread = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM communication_threads WHERE id = ${threadId}
+        AND customer_id = ${customerId} AND mail_configuration_id = ${mailbox.id}
+        AND mail_configuration_live_id = mail_configuration_id FOR UPDATE`;
+    if (!thread.length) throw new ConflictException('Reply thread binding changed. Reload the conversation.');
+    if ((await this.emailResolution.resolvePrimaryRecipient(customerId, tx))?.email !== recipient)
+      throw new ConflictException('Reply recipient changed. Reload the conversation.');
+  }
+
   private async findExistingForActor(actorId: string, idempotencyKey: string) {
     return this.prisma.operatorReplyOutbox.findUnique({
       where: { actorId_idempotencyKey: { actorId, idempotencyKey } },
