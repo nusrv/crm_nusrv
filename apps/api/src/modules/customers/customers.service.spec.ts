@@ -136,7 +136,7 @@ describe('CustomersService', () => {
     const oldState = { id: 'customer-id', nameEn: 'Customer', nameAr: null, phone: null, billingEntityLiveId: null };
     const tx = {
       $queryRaw: jest.fn(() => Promise.resolve([])),
-      customer: { update: jest.fn(() => Promise.resolve(oldState)) },
+      customer: { findUnique: jest.fn(() => Promise.resolve(oldState)), update: jest.fn(() => Promise.resolve(oldState)) },
     };
     const prisma = {
       billingEntity: { findUnique: jest.fn(() => Promise.resolve({ active: true })) },
@@ -148,8 +148,9 @@ describe('CustomersService', () => {
       .rejects.toThrow('active Billing Entity');
     expect(tx.customer.update).not.toHaveBeenCalled();
     tx.$queryRaw.mockClear();
+    tx.$queryRaw.mockResolvedValueOnce([{ id: 'customer-id' }]);
     await service.update('customer-id', { nameEn: 'Renamed' }, { actorId: 'actor-id' });
-    expect(tx.$queryRaw).not.toHaveBeenCalled();
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
     expect(tx.customer.update).toHaveBeenCalledTimes(1);
   });
 
@@ -206,7 +207,8 @@ describe('CustomersService', () => {
       const updatedCustomer = { ...oldState, nameEn: 'Renamed' };
       const updateMany = jest.fn();
       const tx = {
-        customer: { update: jest.fn(() => Promise.resolve(updatedCustomer)) },
+        $queryRaw: jest.fn(() => Promise.resolve([{ id: 'customer-id' }])),
+        customer: { findUnique: jest.fn(() => Promise.resolve(oldState)), update: jest.fn(() => Promise.resolve(updatedCustomer)) },
         subscription: { updateMany },
       };
       const prisma = {
@@ -352,5 +354,20 @@ describe('QA2 contact write fence', () => {
     await expect(service.updateContact('customer-id', 'contact-id', {}, { actorId: 'admin' })).rejects.toThrow('Customer not found');
     expect(tx.customerContact.findFirst).not.toHaveBeenCalled();
     expect(tx.customerContact.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('QA2 customer current validation', () => {
+  it('rejects removing the remaining name based on the locked current customer', async () => {
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'customer-id' }])),
+      customer: {
+        findUnique: jest.fn(() => Promise.resolve({ id: 'customer-id', nameEn: 'Only name', nameAr: null, phone: null })),
+        update: jest.fn(),
+      },
+    };
+    const service = new CustomersService({ $transaction: (cb: (client: typeof tx) => unknown) => cb(tx) } as never, {} as never, {} as never, {} as never);
+    await expect(service.update('customer-id', { nameEn: '' }, { actorId: 'admin' })).rejects.toThrow('Provide a Customer Name');
+    expect(tx.customer.update).not.toHaveBeenCalled();
   });
 });
