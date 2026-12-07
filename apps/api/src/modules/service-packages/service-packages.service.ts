@@ -82,11 +82,17 @@ export class ServicePackagesService {
       return await this.prisma.$transaction(async (tx) => {
         // Retirement locks the service type before detaching packages. Activation
         // and reassignment must use the same lock order and current binding.
+        const requestedType = serviceTypeId ?? (input.active === true ? oldState.serviceTypeId : null);
         if (serviceTypeId || input.active === true) {
-          const requestedType = serviceTypeId ?? oldState.serviceTypeId;
           if (!requestedType) throw new BadRequestException('Select a service type before activating this package.');
           await this.lockActiveServiceType(tx, requestedType);
+        }
+        // Match subscription/import ordering: type, currencies, package, dependent rows.
+        const available = terms ? await this.lockTermCurrencies(tx, terms, false) : new Set<string>();
+        if (requestedType || terms) {
           await tx.$queryRaw`SELECT id FROM service_packages WHERE id = ${id} FOR UPDATE`;
+        }
+        if (requestedType) {
           const current = await tx.servicePackage.findUnique({
             where: { id }, select: { serviceTypeId: true },
           });
@@ -98,7 +104,6 @@ export class ServicePackagesService {
         if (terms) {
           // Lock currencies before reading current term flags; currency retirement
           // uses the same order and disables its prices transactionally.
-          const available = await this.lockTermCurrencies(tx, terms, false);
           const currentTerms = await tx.$queryRaw<Array<{ termMonths: number; currency: string; active: boolean | number }>>`
             SELECT term_months AS termMonths, currency, active FROM service_package_terms
             WHERE service_package_id = ${id} FOR UPDATE`;
@@ -145,6 +150,7 @@ export class ServicePackagesService {
   async remove(id: string, context: MutationContext) {
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM service_packages WHERE id = ${id} FOR UPDATE`;
         const record = await tx.servicePackage.findUnique({ where: { id } });
         if (!record) throw new NotFoundException('Package not found.');
         // Preserve existing subscription snapshots; fill missing package names before unlinking.
