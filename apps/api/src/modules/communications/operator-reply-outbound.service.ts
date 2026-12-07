@@ -9,7 +9,7 @@ import { CustomerEmailResolutionService } from '../customers/customer-email-reso
 import { MailConfigurationResolverService } from '../mail/mail-configuration-resolver.service';
 import { MailHealthService } from '../mail/mail-health.service';
 import { sameOutboundConnection } from '../mail/mailbox-issuer-policy';
-import { lockOutboundMailbox, MailboxChangedBeforeAttemptError } from '../mail/outbound-mailbox-fence';
+import { lockDispatchOperator, lockOutboundMailbox, MailboxChangedBeforeAttemptError } from '../mail/outbound-mailbox-fence';
 import { hasRecordedSmtpAcceptance } from '../mail/outbound-resend-policy';
 import { MAIL_TRANSPORT, type MailTransport } from '../mail/mail-transport';
 import { STALE_PROCESSING_LEASE_MS } from '../mail/mail-timing.constants';
@@ -25,6 +25,7 @@ import { DEFER_RETRY_DELAY_MS, SMTP_RETRY_BACKOFF_MS } from './operator-reply-ti
  * matches, and caught immediately by the method that threw it. */
 class OwnershipLostError extends Error {}
 class MailboxUnavailableBeforeAttemptError extends Error {}
+class OperatorUnavailableBeforeAttemptError extends Error {}
 
 const outboxContextInclude = {
   thread: true,
@@ -190,6 +191,7 @@ export class OperatorReplyOutboundService {
       );
     } catch (error) {
       if (error instanceof OwnershipLostError) return 'conflict';
+      if (error instanceof OperatorUnavailableBeforeAttemptError) return this.resolveNonEligible(outboxId, { kind: 'cancel', reason: 'human_approval_required' }, leaseToken);
       if (error instanceof MailboxUnavailableBeforeAttemptError) return this.resolveNonEligible(outboxId, { kind: 'cancel', reason: 'mailbox_or_issuer_removed_before_attempt' }, leaseToken);
       if (error instanceof MailboxChangedBeforeAttemptError) return this.resolveNonEligible(outboxId, { kind: 'defer', reason: 'mail_configuration_unusable:MAILBOX_CHANGED_BEFORE_ATTEMPT' }, leaseToken);
       throw error;
@@ -387,6 +389,7 @@ export class OperatorReplyOutboundService {
   ): Promise<string | null> {
     const attemptId = randomUUID();
     return this.prisma.$transaction(async (tx) => {
+      if (!(await lockDispatchOperator(tx, row.actorId))) throw new OperatorUnavailableBeforeAttemptError();
       const mailbox = await lockOutboundMailbox(tx, expectedMailbox);
       if (mailbox === 'MISSING') throw new MailboxUnavailableBeforeAttemptError();
       if (mailbox === 'CHANGED') throw new MailboxChangedBeforeAttemptError();
