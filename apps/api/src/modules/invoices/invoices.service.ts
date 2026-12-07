@@ -766,11 +766,16 @@ export class InvoicesService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
+        // Match invoice creation/issuer retirement order. Keep the live issuer and
+        // renewal customer stable through the local officialization transaction.
+        await this.lockLiveInvoiceIssuer(tx, oldState);
         if (oldState.sourceRenewalCaseId) {
-          if (!oldState.sourceSubscriptionId) throw new ConflictException('Renewal invoice has no linked subscription.');
+          if (!oldState.sourceSubscriptionId || !oldState.customerId) throw new ConflictException('Renewal invoice has no linked subscription or customer.');
+          await tx.$queryRaw`SELECT id FROM customers WHERE id = ${oldState.customerId} FOR UPDATE`;
           const { renewal, period } = await lockAcceptedRenewal(tx, oldState.sourceRenewalCaseId, oldState.sourceSubscriptionId);
           if (oldState.customerId !== renewal.subscription.customerId ||
               oldState.billingEntityId !== renewal.subscription.customer.billingEntityId ||
+              oldState.billingEntityLiveId !== renewal.subscription.customer.billingEntityLiveId ||
               oldState.periodStart.getTime() !== period.start.getTime() ||
               oldState.periodEnd.getTime() !== period.end.getTime()) {
             throw new ConflictException('The linked invoice no longer matches the accepted renewal.');
@@ -782,6 +787,7 @@ export class InvoicesService {
             status: InvoiceStatus.READY_FOR_FAWTARA,
             submissionLock: null,
             revision: oldState.revision,
+            billingEntityLiveId: oldState.billingEntityLiveId,
             billingEntity: { active: true },
           },
           data: {
@@ -913,6 +919,14 @@ export class InvoicesService {
     }
   }
 
+  private async lockLiveInvoiceIssuer(tx: Prisma.TransactionClient, invoice: InvoiceWithLines) {
+    const issuerId = invoice.billingEntityLiveId;
+    if (!issuerId || issuerId !== invoice.billingEntityId)
+      throw new BadRequestException('An active legal issuer is required.');
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM billing_entities WHERE id = ${issuerId} AND active = TRUE FOR UPDATE`;
+    if (rows.length !== 1) throw new BadRequestException('An active legal issuer is required.');
+  }
+
   private async transitionStatus(
     oldState: InvoiceWithLines,
     status: InvoiceStatus,
@@ -922,6 +936,7 @@ export class InvoicesService {
   ) {
     try {
       return await this.prisma.$transaction(async (tx) => {
+        if (status === InvoiceStatus.READY_FOR_FAWTARA) await this.lockLiveInvoiceIssuer(tx, oldState);
         const changed = await tx.invoice.updateMany({
           where: {
             id: oldState.id,
