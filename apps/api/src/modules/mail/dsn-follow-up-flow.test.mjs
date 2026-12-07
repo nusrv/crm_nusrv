@@ -26,7 +26,7 @@ function auditRows(p = proof, source = 'smtp') {
   { ...row, eventKey: p.subject.type === 'CommunicationOutbox' ? 'mail.send.succeeded' : 'communication.reply.delivered',
     metadata: { attemptId: p.attemptId, applied: false, acceptance: { source, responseCode: 250 } } }];
 }
-function store({ rows = auditRows(), current = snapshot, currentActor = actor } = {}) {
+function store({ rows = auditRows(), current = snapshot, currentActor = actor, deleted = 'NONE' } = {}) {
   const tasks = new Map(); const observations = new Map(); const audits = [];
   let tail = Promise.resolve();
   return { tasks, observations, audits, transaction(operation) {
@@ -40,6 +40,11 @@ function store({ rows = auditRows(), current = snapshot, currentActor = actor } 
             return rows.filter(r => r.actorType === where.actorType && r.subjectType === where.subjectType &&
               r.subjectId === where.subjectId && where.eventKey.in.includes(r.eventKey)).slice(0, take);
           } } }, candidate, provenance);
+        },
+        async deletedEvidence(entry) {
+          assert.equal(entry.mailConfigurationId, account.mailConfigurationId);
+          assert.ok(entry.followUpKey && entry.observationKey);
+          return deleted;
         },
         async lockFollowUp(key) { return tasks.get(key) ?? null; },
         async findObservation(key) { return observations.get(key) ?? null; },
@@ -104,4 +109,17 @@ test('old binding and revoked operator session do not mutate follow-up state', a
   const task = [...s.tasks.values()][0];
   assert.deepEqual(await resolveDsnFollowUp(s, actorContext, { taskId: task.id, expectedRevision: 1, reason: 'Reviewed' }, () => now), { outcome: 'FORBIDDEN' });
   assert.equal([...s.tasks.values()][0].status, 'OPEN'); assert.equal(s.audits.length, 1);
+});
+
+test('corroborated provider replay respects deleted or conflicting evidence without recreating records', async () => {
+  for (const [deleted, expected] of [
+    ['DELETED', { outcome: 'NO_CHANGE' }],
+    ['CONFLICT', { outcome: 'REVIEW_ONLY', reason: 'OBSERVATION_CONFLICT' }],
+  ]) {
+    const s = store({ deleted });
+    assert.deepEqual(await ingest(s), expected);
+    assert.equal(s.tasks.size, 0);
+    assert.equal(s.observations.size, 0);
+    assert.equal(s.audits.length, 0);
+  }
 });
