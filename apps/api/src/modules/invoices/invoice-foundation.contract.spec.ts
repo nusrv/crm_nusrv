@@ -67,7 +67,10 @@ describe('Phase 4A invoice foundation contracts', () => {
     const detail = webComponent('invoice-detail.tsx');
     expect(subscriptionModal).toContain("editing?.status === 'ACTIVE'");
     expect(subscriptionModal).toContain('Create Invoice');
-    expect(detail).toContain('Check invoice');
+    // QA2 removes the standalone UI preflight, while keeping the manual readiness action.
+    expect(detail).not.toContain('Check invoice');
+    expect(detail).not.toContain('PreflightPanel');
+    expect(detail).toContain('onClick={() => void markReady()}');
     // R5.1: readiness is for manual recording, not live JoFotara submission.
     expect(detail).toContain('Ready to Record Official Invoice');
     expect(detail).toContain('/mark-ready');

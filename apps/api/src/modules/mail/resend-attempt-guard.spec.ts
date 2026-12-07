@@ -15,6 +15,13 @@ const EVIDENCE = {
 function attemptRow(resendOfId: string | null) {
   return {
     resendOfId,
+    audience: 'CUSTOMER',
+    manualApprovedBy: 'admin-1',
+    actorId: 'admin-1',
+    threadId: 'thread-1',
+    recipient: EVIDENCE.recipient,
+    recipientContactId: 'contact-1',
+    attempts: 0,
     customerId: 'customer-1',
     subscriptionId: 'subscription-1',
     customer: { billingEntityId: 'issuer-1' },
@@ -46,6 +53,14 @@ function harness(prototype: object, table: 'communicationOutbox' | 'operatorRepl
     return Promise.resolve({ count: 1 });
   });
   const queryRaw = jest.fn((sql: TemplateStringsArray) => {
+    if (sql.join('?').includes('FROM roles WHERE')) {
+      calls.push('lock-admin-role');
+      return Promise.resolve([{ id: 'role-1' }]);
+    }
+    if (sql.join('?').includes('FROM users u')) {
+      calls.push('lock-operator');
+      return Promise.resolve([{ id: 'admin-1' }]);
+    }
     if (sql.join('?').includes('FROM mail_configurations')) {
       calls.push('lock-mailbox');
       return Promise.resolve([{ id: 'mail-1' }]);
@@ -58,8 +73,15 @@ function harness(prototype: object, table: 'communicationOutbox' | 'operatorRepl
       calls.push('lock-current-cycle');
       return Promise.resolve([{ id: 'subscription-1' }]);
     }
-    calls.push('lock-original');
-    return Promise.resolve([{ id: 'original-1' }]);
+    if (sql.join('?').includes('FROM communication_threads WHERE')) {
+      calls.push('lock-thread');
+      return Promise.resolve([{ id: 'thread-1' }]);
+    }
+    if (sql.join('?').includes(table === 'communicationOutbox' ? 'FROM communication_outbox WHERE' : 'FROM operator_reply_outbox WHERE')) {
+      calls.push('lock-original');
+      return Promise.resolve([{ id: 'original-1' }]);
+    }
+    throw new Error('Unexpected SQL in attempt fixture: ' + sql.join('?'));
   });
   const record = jest.fn((event: { eventKey: string }) => {
     calls.push(event.eventKey.endsWith('.cancelled') ? 'audit-cancellation' : 'audit-attempt');
@@ -68,6 +90,12 @@ function harness(prototype: object, table: 'communicationOutbox' | 'operatorRepl
   const tx = {
     $queryRaw: queryRaw,
     mailConfiguration: { findUnique: jest.fn(() => { calls.push('verify-mailbox'); return Promise.resolve(MAILBOX); }) },
+    customerContact: { findMany: jest.fn(() => Promise.resolve([])) },
+    customerEmailAddress: { findMany: jest.fn(() => {
+      calls.push('verify-recipient');
+      return Promise.resolve([{ email: EVIDENCE.recipient, holderName: 'Billing', role: 'BILLING', primary: true,
+        active: true, contactId: 'contact-1', contact: { customerId: 'customer-1', active: true, name: 'Billing', role: 'BILLING' } }]);
+    }) },
     auditEvent: { findMany },
     communicationOutbox: { updateMany },
     operatorReplyOutbox: { updateMany },
@@ -77,6 +105,10 @@ function harness(prototype: object, table: 'communicationOutbox' | 'operatorRepl
   };
   const service = Object.assign(Object.create(prototype) as object, {
     prisma, audit: { record },
+    emailResolution: { resolvePrimaryRecipient: jest.fn(() => {
+      calls.push('verify-recipient');
+      return Promise.resolve({ email: EVIDENCE.recipient });
+    }) },
   }) as unknown as WorkerAttempt;
   return { service, calls, findMany, updateMany, queryRaw, record, table };
 }
@@ -89,7 +121,8 @@ describe.each([
     const h = harness(prototype, table, true);
     const result = await h.service.markAttempt('resend-1', LEASE, EVIDENCE, attemptRow('original-1'), MAILBOX);
     expect(result).toBeNull();
-    const cycleLock = ['lock-mailbox', 'verify-mailbox', table === 'communicationOutbox' ? 'lock-current-cycle' : 'lock-customer-issuer'];
+    const cycleLock = ['lock-admin-role', 'lock-operator', 'lock-mailbox', 'verify-mailbox', 'lock-customer-issuer',
+      table === 'communicationOutbox' ? 'lock-current-cycle' : 'lock-thread', 'verify-recipient'];
     expect(h.calls).toEqual([...cycleLock, 'lock-original', 'check-original-evidence', 'cancel-superseded', 'audit-cancellation']);
     expect(h.updateMany).toHaveBeenCalledTimes(1);
     expect(h.record).toHaveBeenCalledTimes(1);
@@ -100,7 +133,8 @@ describe.each([
     const h = harness(prototype, table, false);
     const result = await h.service.markAttempt('resend-1', LEASE, EVIDENCE, attemptRow('original-1'), MAILBOX);
     expect(result).toMatch(/^[a-f0-9-]{36}$/i);
-    const cycleLock = ['lock-mailbox', 'verify-mailbox', table === 'communicationOutbox' ? 'lock-current-cycle' : 'lock-customer-issuer'];
+    const cycleLock = ['lock-admin-role', 'lock-operator', 'lock-mailbox', 'verify-mailbox', 'lock-customer-issuer',
+      table === 'communicationOutbox' ? 'lock-current-cycle' : 'lock-thread', 'verify-recipient'];
     expect(h.calls).toEqual([...cycleLock, 'lock-original', 'check-original-evidence', 'reserve-attempt', 'audit-attempt']);
     expect(h.updateMany).toHaveBeenCalledTimes(1);
     expect(h.record).toHaveBeenCalledTimes(1);
@@ -110,9 +144,10 @@ describe.each([
     const h = harness(prototype, table, true);
     const result = await h.service.markAttempt('ordinary-1', LEASE, EVIDENCE, attemptRow(null), MAILBOX);
     expect(result).toMatch(/^[a-f0-9-]{36}$/i);
-    const cycleLock = ['lock-mailbox', 'verify-mailbox', table === 'communicationOutbox' ? 'lock-current-cycle' : 'lock-customer-issuer'];
+    const cycleLock = ['lock-admin-role', 'lock-operator', 'lock-mailbox', 'verify-mailbox', 'lock-customer-issuer',
+      table === 'communicationOutbox' ? 'lock-current-cycle' : 'lock-thread', 'verify-recipient'];
     expect(h.calls).toEqual([...cycleLock, 'reserve-attempt', 'audit-attempt']);
-    expect(h.queryRaw).toHaveBeenCalledTimes(cycleLock.length - 1);
+    expect(h.queryRaw).toHaveBeenCalledTimes(5);
     expect(h.findMany).not.toHaveBeenCalled();
   });
 });

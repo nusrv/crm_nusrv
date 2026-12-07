@@ -19,8 +19,12 @@ describe('structured legacy import review UI contract', () => {
     expect(source).toContain('Source registration (preserved)');
     expect(source).toContain('Renewal date (confirmed)');
     expect(source).toContain('Add another subscription (explicit split)');
-    expect(source).toContain('Delete staged batch');
-    expect(source).toContain('This cannot be undone.');
+    // QA2: ADMIN may delete staged or previously approved batches without a status gate.
+    expect(source).toContain('Delete batch');
+    expect(source).toContain('onClick={() => void deleteBatch(selectedBatch)}');
+    expect(source).toContain("`/legacy-import/batches/${batch.id}`, { method: 'DELETE' }");
+    expect(source).toContain("if (!can('ADMIN') || deletionLock.current) return;");
+    expect(source).toContain('Existing customers and subscriptions are unchanged.');
     expect(source).toContain('Duplicate suggestions — no automatic merge');
   });
 });
