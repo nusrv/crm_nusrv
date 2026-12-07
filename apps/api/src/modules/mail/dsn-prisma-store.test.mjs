@@ -52,7 +52,7 @@ test('resolution locks exact current actor, session, roles and task; CAS exclude
     assert.equal((await tx.lockTask('task-1')).id, task.id);
     const change = { status: 'RESOLVED', revision: 2, resolvedById: 'user-1', resolvedAt: new Date(100), resolutionReason: 'Reviewed' };
     assert.equal(await tx.compareAndResolve(task.id, 1, change), 1); await tx.appendAudit({ actorId: 'user-1' });
-    assert.deepEqual(f.calls.filter(c => c[0] === 'sql').map(c => c[1].match(/FROM (\w+)/)[1]), ['users', 'auth_sessions', 'user_roles', 'mail_dsn_follow_ups']);
+    assert.deepEqual(f.calls.filter(c => c[0] === 'sql').map(c => c[1].match(/FROM (\w+)/)[1]), ['roles', 'users', 'auth_sessions', 'user_roles', 'mail_dsn_follow_ups']);
     assert.deepEqual(f.calls.find(c => c[0] === 'resolve')[1].where, { id: task.id, revision: 1, status: 'OPEN', resolvedById: null, resolvedAt: null, resolutionReason: null });
     assert.equal(f.audits.length, 1);
   });
