@@ -125,6 +125,28 @@ describe('ServicePackagesService', () => {
     }));
   });
 
+  it('keeps the supplier cost when only the selling price of an existing term changes', async () => {
+    const oldState = { id: 'package-id', serviceTypeId: 'type-id', active: true };
+    const term = { termMonths: 12, currency: 'USD', standardSellingPrice: '15.000' };
+    const tx = {
+      $queryRaw: jest.fn<() => Promise<unknown[]>>()
+        .mockResolvedValueOnce([{ code: 'USD' }])
+        .mockResolvedValueOnce([{ id: 'package-id' }])
+        .mockResolvedValueOnce([{ termMonths: 12, currency: 'USD', active: true, standardSupplierCost: '7.500' }]),
+      servicePackageTerm: { deleteMany: jest.fn() },
+      servicePackage: { update: jest.fn(() => Promise.resolve(oldState)) },
+    };
+    const prisma = {
+      servicePackage: { findUnique: jest.fn(() => Promise.resolve(oldState)) },
+      $transaction: (callback: (value: typeof tx) => unknown) => callback(tx),
+    };
+    const service = new ServicePackagesService(prisma as never, { record: jest.fn() } as never);
+    await service.update('package-id', { terms: [term] }, { actorId: 'actor' });
+    expect(tx.servicePackage.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ terms: { create: [{ ...term, standardSupplierCost: '7.500' }] } }),
+    }));
+  });
+
   it('rejects a new term in a removed currency before replacing existing terms', async () => {
     const oldState = { id: 'package-id', serviceTypeId: 'type-id', active: true };
     const tx = {
