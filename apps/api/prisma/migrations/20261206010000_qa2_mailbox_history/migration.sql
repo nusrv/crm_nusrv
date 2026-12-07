@@ -75,6 +75,6 @@ CREATE TRIGGER `qa2_invoice_issuer_pin` BEFORE INSERT ON `invoices` FOR EACH ROW
 ALTER TABLE `invoice_branding_assets` ADD COLUMN `billing_entity_live_id` VARCHAR(36) NULL;
 UPDATE `invoice_branding_assets` SET `billing_entity_live_id` = `billing_entity_id`;
 CREATE INDEX `qa2_branding_issuer_live_idx` ON `invoice_branding_assets` (`billing_entity_live_id`);
-ALTER TABLE `invoice_branding_assets` ADD CONSTRAINT `qa2_branding_issuer_live_fk` FOREIGN KEY (`billing_entity_live_id`) REFERENCES `billing_entities`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE `invoice_branding_assets` ADD CONSTRAINT `qa2_branding_issuer_live_fk` FOREIGN KEY (`billing_entity_live_id`) REFERENCES `billing_entities`(`id`) ON DELETE RESTRICT ON UPDATE RESTRICT;
 ALTER TABLE `invoice_branding_assets` ADD CONSTRAINT `qa2_branding_issuer_live_ck` CHECK (`billing_entity_live_id` IS NULL OR `billing_entity_live_id` = `billing_entity_id`);
 CREATE TRIGGER `qa2_branding_issuer_pin` BEFORE INSERT ON `invoice_branding_assets` FOR EACH ROW SET NEW.`billing_entity_live_id` = NEW.`billing_entity_id`;

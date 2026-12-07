@@ -316,7 +316,7 @@ model Customer {
   notes                    String?                   @db.Text
   createdAt                DateTime                  @default(now()) @map("created_at")
   updatedAt                DateTime                  @updatedAt @map("updated_at")
-  billingEntity            BillingEntity?            @relation(fields: [billingEntityLiveId], references: [id], onDelete: Restrict, map: "customers_billing_entity_live_fkey")
+  billingEntity            BillingEntity?            @relation(fields: [billingEntityLiveId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "customers_billing_entity_live_fkey")
   subscriptions            Subscription[]
   contacts                 CustomerContact[]
   emailAddresses           CustomerEmailAddress[]
@@ -542,7 +542,7 @@ model Subscription {
   createdAt                     DateTime                      @default(now()) @map("created_at")
   updatedAt                     DateTime                      @updatedAt @map("updated_at")
   customer                      Customer                      @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  currencyDefinition            Currency?                     @relation(fields: [currencyDefinitionCode], references: [code], onDelete: SetNull, onUpdate: Restrict)
+  currencyDefinition            Currency?                     @relation(fields: [currencyDefinitionCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
   serviceType                   ServiceType?                  @relation(fields: [serviceTypeId], references: [id], onDelete: Restrict)
   servicePackage                ServicePackage?               @relation(fields: [servicePackageId], references: [id], onDelete: Restrict)
   identifiers                   SubscriptionIdentifier[]
@@ -1653,7 +1653,7 @@ model Invoice {
   createdAt          DateTime      @default(now()) @map("created_at")
   updatedAt          DateTime      @updatedAt @map("updated_at")
   customer           Customer?      @relation(fields: [customerId], references: [id], onDelete: Restrict, map: "invoices_customer_fkey")
-  billingEntity      BillingEntity? @relation(fields: [billingEntityLiveId], references: [id], onDelete: Restrict, map: "invoices_billing_entity_live_fkey")
+  billingEntity      BillingEntity? @relation(fields: [billingEntityLiveId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "invoices_billing_entity_live_fkey")
   sourceSubscription Subscription?  @relation("InvoiceSourceSubscription", fields: [sourceSubscriptionId], references: [id], onDelete: Restrict, map: "invoices_source_subscription_fkey")
   lines              InvoiceLine[]
 
@@ -1776,7 +1776,7 @@ model InvoiceBrandingAsset {
   mimeType        String                   @map("mime_type") @db.VarChar(30)
   bytes           Bytes                    @db.MediumBlob
   createdAt       DateTime                 @default(now()) @map("created_at")
-  billingEntity BillingEntity? @relation(fields: [billingEntityLiveId], references: [id], onDelete: Restrict, map: "qa2_branding_issuer_live_fk")
+  billingEntity BillingEntity? @relation(fields: [billingEntityLiveId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "qa2_branding_issuer_live_fk")
   profiles        InvoiceBrandingProfile[]
   invoices        Invoice[]
 

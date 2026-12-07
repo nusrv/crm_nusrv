@@ -55,3 +55,21 @@ test('QA2 upgrades historical append-only review evidence without allowing direc
   assert.match(pin ?? '', /NEW\.`mail_configuration_label_snapshot` = \(SELECT m\.label/);
   assert.match(model('MailDsnReview'), /onDelete: SetNull, onUpdate: Restrict, map: "qa2_review_mail_live_fk"/);
 });
+
+test('QA2 MariaDB identity CHECKs follow restrictive foreign keys rather than referential write actions', () => {
+  const issuer = statements('20261206009000_qa2_customer_issuer_history');
+  for (const table of ['customers', 'invoices']) {
+    const fk = issuer.findIndex(s => s.startsWith('ALTER TABLE `' + table + '` DROP FOREIGN KEY `' + table + '_billing_entity_live_fkey`, ADD CONSTRAINT'));
+    const check = issuer.findIndex(s => s.includes('ADD CONSTRAINT `' + table + '_issuer_identity_check` CHECK'));
+    assert.ok(fk >= 0 && check > fk);
+    assert.match(issuer[fk], /ON DELETE RESTRICT ON UPDATE RESTRICT$/);
+    assert.match(model(table === 'customers' ? 'Customer' : 'Invoice'), /onDelete: Restrict, onUpdate: Restrict, map: "/);
+  }
+  const mailbox = statements('20261206010000_qa2_mailbox_history');
+  assert.match(mailbox.find(s => s.includes('ADD CONSTRAINT `qa2_branding_issuer_live_fk`')) ?? '', /ON DELETE RESTRICT ON UPDATE RESTRICT$/);
+  assert.match(model('InvoiceBrandingAsset'), /onDelete: Restrict, onUpdate: Restrict, map: "qa2_branding_issuer_live_fk"/);
+  const currency = statements('20261207000000_qa2_currency_identity_pin');
+  assert.match(currency[0], /DROP FOREIGN KEY `subscriptions_currency_definition_code_fkey`.*ON DELETE RESTRICT ON UPDATE RESTRICT$/);
+  assert.match(currency[1], /ADD CONSTRAINT `qa2_subscription_currency_identity_ck` CHECK/);
+  assert.match(model('Subscription'), /fields: \[currencyDefinitionCode\], references: \[code\], onDelete: Restrict, onUpdate: Restrict/);
+});

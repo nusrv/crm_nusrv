@@ -92,7 +92,11 @@ export class CurrenciesService {
         const record = await tx.currency.findUnique({ where: { code: normalizedCode } });
         if (!record) throw new NotFoundException('Currency not found.');
         // The contract denomination and saved exchange-rate snapshots are independent
-        // of the current definition. The nullable FK is cleared by ON DELETE SET NULL.
+        // of the current definition. Detach explicitly before deleting: MariaDB cannot
+        // combine the currency identity CHECK with an ON DELETE SET NULL FK.
+        const detachedSubscriptions = await tx.subscription.updateMany({
+          where: { currencyDefinitionCode: normalizedCode }, data: { currencyDefinitionCode: null },
+        });
         // Keep historical package prices, but prevent their future selection.
         const disabledTerms = await tx.servicePackageTerm.updateMany({
           where: { currency: normalizedCode, active: true },
@@ -102,7 +106,7 @@ export class CurrenciesService {
         await this.audit.record({
           actorType: ActorType.USER, actorId: context.actorId, eventKey: 'currency.deleted',
           subjectType: 'Currency', subjectId: normalizedCode, oldState: record, newState: { deleted: true },
-          metadata: { packageTermsDisabled: disabledTerms.count },
+          metadata: { packageTermsDisabled: disabledTerms.count, subscriptionsDetached: detachedSubscriptions.count },
           ipAddress: context.ipAddress,
         }, tx);
         return { code: normalizedCode, deleted: true };

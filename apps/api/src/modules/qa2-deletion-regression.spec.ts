@@ -115,6 +115,7 @@ describe('QA2 expanded ADMIN local deletion', () => {
     const tx = {
       $queryRaw: query([{ code: 'USD' }]),
       currency: { findUnique: query({ code: 'USD' }), delete: result() },
+      subscription: { updateMany: result(3) },
       servicePackageTerm: { updateMany: result(2) },
     };
     const { audit, prisma } = harness(tx);
@@ -123,12 +124,15 @@ describe('QA2 expanded ADMIN local deletion', () => {
     await expect(service.remove('USD', actor)).resolves.toEqual({ code: 'USD', deleted: true });
     expect(tx.currency.delete).toHaveBeenCalledWith({ where: { code: 'USD' } });
     expect(tx.servicePackageTerm.updateMany).toHaveBeenCalledWith({ where: { currency: 'USD', active: true }, data: { active: false } });
+    expect(tx.subscription.updateMany).toHaveBeenCalledWith({ where: { currencyDefinitionCode: 'USD' }, data: { currencyDefinitionCode: null } });
+    expect(tx.subscription.updateMany.mock.invocationCallOrder[0]).toBeLessThan(tx.currency.delete.mock.invocationCallOrder[0]!);
   });
 
   it('deletes an unused currency and audits the normalized code', async () => {
     const tx = {
       $queryRaw: query([{ code: 'USD' }]),
       currency: { findUnique: query({ code: 'USD' }), delete: result() },
+      subscription: { updateMany: result(0) },
       servicePackageTerm: { updateMany: result(0) },
     };
     const { audit, prisma } = harness(tx);
