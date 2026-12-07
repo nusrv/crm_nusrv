@@ -99,10 +99,9 @@ export class ServicePackagesService {
           // Lock currencies before reading current term flags; currency retirement
           // uses the same order and disables its prices transactionally.
           const available = await this.lockTermCurrencies(tx, terms, false);
-          const currentTerms = await tx.servicePackageTerm.findMany({
-            where: { servicePackageId: id },
-            select: { termMonths: true, currency: true, active: true },
-          });
+          const currentTerms = await tx.$queryRaw<Array<{ termMonths: number; currency: string; active: boolean | number }>>`
+            SELECT term_months AS termMonths, currency, active FROM service_package_terms
+            WHERE service_package_id = ${id} FOR UPDATE`;
           const inactive = new Set(currentTerms.filter(term => !term.active).map(term => this.termKey(term)));
           replacementTerms = terms.map(term => {
             if (inactive.has(this.termKey(term))) return { ...term, active: false };
