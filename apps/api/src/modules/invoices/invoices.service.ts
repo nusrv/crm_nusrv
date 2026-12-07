@@ -114,77 +114,98 @@ export class InvoicesService {
   }
 
   async createFromSubscription(subscriptionId: string, context: MutationContext, renewalCaseId?: string) {
-    const subscription = await this.prisma.subscription.findUnique({
+    // The initial read only locates the rows to lock; all business snapshots below are
+    // taken again inside the transaction after the issuer/customer/subscription locks.
+    const locator = await this.prisma.subscription.findUnique({
       where: { id: subscriptionId },
-      include: {
-        customer: {
-          include: {
-            billingEntity: { include: { invoiceBranding: true } },
-            phoneNumbers: {
-              where: { active: true },
-              orderBy: [{ primary: 'desc' }, { createdAt: 'asc' }],
-              take: 1,
-            },
-          },
-        },
-        serviceType: true,
-        servicePackage: true,
-        identifiers: { where: { active: true }, orderBy: { createdAt: 'asc' } },
-      },
+      select: { customerId: true, customer: { select: { billingEntityLiveId: true } } },
     });
-    if (!subscription) throw new NotFoundException('Subscription not found.');
-    if (subscription.status !== SubscriptionStatus.ACTIVE) {
-      throw new BadRequestException('An invoice can only be created from an ACTIVE subscription.');
-    }
-    if (subscription.customer.status !== 'ACTIVE') {
-      throw new BadRequestException('An invoice cannot be created for an inactive customer.');
-    }
-
-    const renewal = renewalCaseId
-      ? await this.prisma.renewalCase.findUnique({ where: { id: renewalCaseId } })
-      : null;
-    if (renewalCaseId && (!renewal || renewal.subscriptionId !== subscriptionId)) {
-      throw new NotFoundException('Renewal case not found.');
-    }
-    const proposed = renewal ? acceptedRenewalPeriod(renewal) : null;
-    const periodStart = proposed?.start ?? subscription.startDate;
-    const periodEnd = proposed?.end ?? subscription.currentTermEndDate ?? subscription.renewalDate;
-    this.assertPeriod(periodStart, periodEnd);
-    const activeDraftKey = this.activeDraftKey(subscription.id, periodStart, periodEnd);
-    const duplicate = await this.prisma.invoice.findUnique({ where: { activeDraftKey } });
-    if (duplicate) {
-      throw new ConflictException(
-        `An active invoice draft already exists for this subscription and service period (${duplicate.internalReference}).`,
-      );
-    }
-
-    const invoiceDate = this.businessTime.businessDate(this.clock.now());
-    const lineInput: InvoiceLineCalculationInput = {
-      description: subscription.description?.trim() || subscription.name,
-      quantity: '1',
-      unitPrice: subscription.sellingPrice.toString(),
-      discountAmount: '0',
-      // Deliberately absent: a human must explicitly review tax category and rate before READY.
-      taxCategoryCode: null,
-      taxRate: null,
-      periodStart,
-      periodEnd,
-      sourceSubscriptionId: subscription.id,
-      serviceTypeSnapshot: subscription.serviceType?.name ?? subscription.serviceTypeNameSnapshot,
-      packageSnapshot: subscription.servicePackage?.name ?? subscription.packageNameSnapshot,
-      serviceSnapshotText: subscription.name,
-      identifiersSnapshotJson: subscription.identifiers.map((identifier) => ({
-        type: identifier.type,
-        value: identifier.value,
-        label: identifier.label,
-      })),
-    };
-    const calculated = calculateInvoice([lineInput]);
-    const billingEntity = subscription.customer.billingEntity;
-    if (!billingEntity) throw new BadRequestException('Assign an active issuer to the customer before creating an invoice.');
+    if (!locator) throw new NotFoundException('Subscription not found.');
+    const issuerId = locator.customer.billingEntityLiveId;
+    if (!issuerId) throw new BadRequestException('Assign an active issuer to the customer before creating an invoice.');
 
     try {
       return await this.prisma.$transaction(async (tx) => {
+        const issuers = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM billing_entities WHERE id = ${issuerId} FOR UPDATE`;
+        if (issuers.length !== 1) throw new BadRequestException('Choose an active invoice issuer.');
+        await tx.$queryRaw`SELECT id FROM customers WHERE id = ${locator.customerId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM subscriptions WHERE id = ${subscriptionId} FOR UPDATE`;
+        if (renewalCaseId) {
+          await tx.$queryRaw`SELECT id FROM renewal_cases WHERE id = ${renewalCaseId} FOR UPDATE`;
+        }
+        const subscription = await tx.subscription.findUnique({
+          where: { id: subscriptionId },
+          include: {
+            customer: {
+              include: {
+                billingEntity: { include: { invoiceBranding: true } },
+                phoneNumbers: {
+                  where: { active: true },
+                  orderBy: [{ primary: 'desc' }, { createdAt: 'asc' }],
+                  take: 1,
+                },
+              },
+            },
+            serviceType: true,
+            servicePackage: true,
+            identifiers: { where: { active: true }, orderBy: { createdAt: 'asc' } },
+          },
+        });
+        if (!subscription) throw new NotFoundException('Subscription not found.');
+        if (subscription.status !== SubscriptionStatus.ACTIVE) {
+          throw new BadRequestException('An invoice can only be created from an ACTIVE subscription.');
+        }
+        if (subscription.customer.status !== 'ACTIVE') {
+          throw new BadRequestException('An invoice cannot be created for an inactive customer.');
+        }
+
+        const renewal = renewalCaseId
+          ? await tx.renewalCase.findUnique({ where: { id: renewalCaseId } })
+          : null;
+        if (renewalCaseId && (!renewal || renewal.subscriptionId !== subscriptionId)) {
+          throw new NotFoundException('Renewal case not found.');
+        }
+        const proposed = renewal ? acceptedRenewalPeriod(renewal) : null;
+        const periodStart = proposed?.start ?? subscription.startDate;
+        const periodEnd = proposed?.end ?? subscription.currentTermEndDate ?? subscription.renewalDate;
+        this.assertPeriod(periodStart, periodEnd);
+        const activeDraftKey = this.activeDraftKey(subscription.id, periodStart, periodEnd);
+        const duplicate = await tx.invoice.findUnique({ where: { activeDraftKey } });
+        if (duplicate) {
+          throw new ConflictException(
+            `An active invoice draft already exists for this subscription and service period (${duplicate.internalReference}).`,
+          );
+        }
+
+        const invoiceDate = this.businessTime.businessDate(this.clock.now());
+        const lineInput: InvoiceLineCalculationInput = {
+          description: subscription.description?.trim() || subscription.name,
+          quantity: '1',
+          unitPrice: subscription.sellingPrice.toString(),
+          discountAmount: '0',
+          // Deliberately absent: a human must explicitly review tax category and rate before READY.
+          taxCategoryCode: null,
+          taxRate: null,
+          periodStart,
+          periodEnd,
+          sourceSubscriptionId: subscription.id,
+          serviceTypeSnapshot: subscription.serviceType?.name ?? subscription.serviceTypeNameSnapshot,
+          packageSnapshot: subscription.servicePackage?.name ?? subscription.packageNameSnapshot,
+          serviceSnapshotText: subscription.name,
+          identifiersSnapshotJson: subscription.identifiers.map((identifier) => ({
+            type: identifier.type,
+            value: identifier.value,
+            label: identifier.label,
+          })),
+        };
+        const calculated = calculateInvoice([lineInput]);
+        const billingEntity = subscription.customer.billingEntity;
+        if (!billingEntity || subscription.customer.billingEntityLiveId !== issuerId ||
+            subscription.customer.billingEntityId !== issuerId || billingEntity.id !== issuerId ||
+            subscription.customerId !== locator.customerId) {
+          throw new ConflictException('Customer or issuer assignment changed. Reload the subscription.');
+        }
+
         if (renewalCaseId) {
           const current = await lockAcceptedRenewal(tx, renewalCaseId, subscriptionId);
           if (
@@ -210,13 +231,13 @@ export class InvoicesService {
           },
           update: { lastValue: { increment: 1 } },
         });
-        const internalReference = `${billingEntity.code}-INV-${sequence.year}-${String(sequence.lastValue).padStart(6, '0')}`;
         const currentIssuer = await tx.billingEntity.update({
           where: { id: billingEntity.id },
           data: { lastInvoiceCounter: { increment: 1 } },
           include: { invoiceBranding: true },
         });
         if (!currentIssuer.active) throw new BadRequestException('Choose an active invoice issuer.');
+        const internalReference = `${currentIssuer.code}-INV-${sequence.year}-${String(sequence.lastValue).padStart(6, '0')}`;
         const presentation = snapshotPresentation(currentIssuer, currentIssuer.invoiceBranding);
         const line = calculated.lines[0]!;
         const invoice = await tx.invoice.create({
