@@ -634,12 +634,18 @@ export class MailOutboundService {
   }
 
   private async lockCurrentDispatchCycle(tx: Prisma.TransactionClient, row: OutboxContext): Promise<boolean> {
+    // Explicit parent lock first: customer/channel deletion and subscription edits
+    // use the same order; a JOIN's optimizer-dependent lock order is insufficient.
+    const customers = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM customers WHERE id = ${row.customerId} AND billing_entity_id = ${row.customer.billingEntityId}
+      AND billing_entity_live_id = billing_entity_id FOR UPDATE`;
+    if (!customers.length) return false;
     const current = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id
       WHERE s.id = ${row.subscriptionId} AND c.id = ${row.customerId}
       AND c.billing_entity_id = ${row.customer.billingEntityId} AND c.billing_entity_live_id = c.billing_entity_id
       AND s.renewal_date = ${row.renewalCase.dueDate}
-      AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' FOR UPDATE`;
+      AND (${row.audience === ReminderAudience.INTERNAL} OR (s.status = 'ACTIVE' AND c.status = 'ACTIVE')) FOR UPDATE`;
     return current.length > 0;
   }
 
