@@ -9,6 +9,11 @@ describe('QA2 operational UI contracts', () => {
     expect(heading).not.toContain('{eyebrow}');
     expect(heading).not.toContain('{description}');
   });
+  it('does not expose an obsolete development dashboard or hold metric', () => {
+    expect(component('dashboard-shell.tsx')).not.toMatch(/Phase 0|Foundation ready|Intentionally not started/);
+    expect(component('dashboard-summary.tsx')).not.toContain('Cases on hold');
+    expect(component('app-shell.tsx')).not.toContain('Subscription lifecycle');
+  });
   it('keeps manual renewal operations and removes hold creation controls from list and detail', () => {
     for (const name of ['renewal-cases-manager.tsx', 'renewal-case-detail.tsx']) {
       expect(component(name)).not.toMatch(/Create workflow hold|Put on hold|Save hold|Release hold|Hold reason/i);

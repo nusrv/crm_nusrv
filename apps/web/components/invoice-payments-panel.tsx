@@ -74,7 +74,7 @@ function CollectionPanel({ invoiceId }: { invoiceId: string }) {
       });
       pending.current = null;
       setSaved(true);
-      setSuccess('Payment / receipt saved and audited. Close this window to continue.');
+      setSuccess('Payment / receipt saved.');
       await reload().catch(() => setError('Saved successfully; refresh to update the balance.'));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to save receipt.');

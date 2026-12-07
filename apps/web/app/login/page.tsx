@@ -10,7 +10,7 @@ export default function LoginPage() {
           </p>
           <h1 className="text-3xl font-semibold tracking-tight">Sign in</h1>
           <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
-            Authorized staff only. Critical financial and technical actions remain human-controlled.
+            Authorized staff only.
           </p>
         </div>
         <LoginForm />

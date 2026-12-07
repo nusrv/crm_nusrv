@@ -194,13 +194,13 @@ export function CustomersManager() {
   async function deactivate(customer: Customer) {
     if (
       !window.confirm(
-        `Deactivate ${customerDisplayName(customer)}? This does not delete any records. Their subscriptions will become inactive for CRM tracking only. Hosting and email services are not affected.`,
+        `Deactivate ${customerDisplayName(customer)}? Their subscriptions become inactive in CRM only. Hosting and email services are not affected.`,
       )
     )
       return;
     try {
       await apiRequest(`/customers/${customer.id}/deactivate`, { method: 'POST' });
-      setSuccess('Customer deactivated; operational history was preserved.');
+      setSuccess('Customer deactivated.');
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Deactivation failed.');
@@ -210,7 +210,7 @@ export function CustomersManager() {
   async function reactivate(customer: Customer) {
     if (
       !window.confirm(
-        `Reactivate ${customerDisplayName(customer)}? Their subscriptions remain inactive in CRM tracking until individually updated. Hosting and email services are not affected.`,
+        `Reactivate ${customerDisplayName(customer)}? Subscriptions must be reactivated separately in CRM.`,
       )
     )
       return;
@@ -331,11 +331,6 @@ export function CustomersManager() {
           <Notice message={error} />
           <Notice message={success} tone="success" />
           {editing && <p className="muted mb-4 text-xs">Customer Code: {editing.customerCode}</p>}
-          {!editing && (
-            <p className="muted mb-4 text-xs">
-              Customer code is generated automatically from the Billing Entity once created.
-            </p>
-          )}
           <form
             className="form-grid"
             key={`${editing?.id ?? 'new'}:${saveState.revision}`}

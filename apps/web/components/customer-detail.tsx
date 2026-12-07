@@ -134,7 +134,7 @@ export function CustomerDetail() {
           primary: value('primary') === 'true',
         }),
       });
-      setSuccess('Customer contact saved and audited.');
+      setSuccess('Contact saved.');
       setError('');
       setContactSaved(true);
       await load().catch(() => setError('Contact saved; refresh the customer to see it.'));
@@ -169,13 +169,13 @@ export function CustomerDetail() {
     if (searchParams.get('newSubscription') === '1') {
       router.replace(`/dashboard/customers/${customerId}`, { scroll: false });
     }
-    setSuccess('Subscription saved and audited.');
+    setSuccess('Subscription saved.');
     await load().catch(() => setError('Subscription saved; refresh the customer to see it.'));
   }
 
   async function handleSubscriptionDeleted() {
     closeSubscriptionModal();
-    setSuccess('Subscription deleted and audited.');
+    setSuccess('Subscription deleted.');
     await load();
   }
 

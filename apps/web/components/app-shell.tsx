@@ -97,10 +97,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {!collapsed && (
           <aside className="relative border-r border-[var(--line)] bg-white lg:sticky lg:top-0 lg:h-screen lg:w-[270px] lg:flex-none">
             <div className="p-5 lg:h-full lg:overflow-y-auto">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
-                Subscription lifecycle
-              </p>
-              <h1 className="mt-2 text-xl font-semibold">Control Panel</h1>
+              <h1 className="text-xl font-semibold">Control Panel</h1>
               <nav className="mt-8 space-y-1" aria-label="Control Panel navigation">
                 {visiblePrimaryNavigation(user.roles).map((item) => {
                     const active = isNavigationActive(pathname, item.href);

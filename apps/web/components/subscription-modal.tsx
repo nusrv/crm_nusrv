@@ -712,9 +712,7 @@ export function SubscriptionModal({
           {editing && (
             <div className={canManage ? 'mt-6 border-t border-[var(--line)] pt-5' : undefined}>
               <h3 className="text-lg font-semibold">Technical mappings for {editing.name}</h3>
-              <p className="mt-1 text-sm text-[var(--muted)]">
-                Links a CRM subscription to an external service identifier. A mapping does not execute an external action.
-              </p>
+              <p className="mt-1 text-sm text-[var(--muted)]">Reference only; no external service changes.</p>
               <div className="mt-4 space-y-3">
                 {editing.connections.length ? (
                   editing.connections.map((mapping) => (
@@ -767,14 +765,17 @@ export function SubscriptionModal({
                     </select>
                   </label>
                   <Field label="Remote identifier" name="remoteIdentifier" required />
-                  <label className="field field-wide">
-                    <span>Action profile (JSON, configuration only)</span>
-                    <textarea defaultValue="{}" name="actionProfile" rows={3} />
-                  </label>
-                  <label className="field field-wide">
-                    <span>Metadata (JSON)</span>
-                    <textarea defaultValue="{}" name="metadata" rows={3} />
-                  </label>
+                  <details className="field-wide">
+                    <summary>Advanced mapping options</summary>
+                    <label className="field">
+                      <span>Mapping configuration (JSON)</span>
+                      <textarea name="actionProfile" rows={3} />
+                    </label>
+                    <label className="field">
+                      <span>Additional data (JSON)</span>
+                      <textarea name="metadata" rows={3} />
+                    </label>
+                  </details>
                   <div className="field-wide">
                     <button className="button-primary" type="submit">
                       Add mapping

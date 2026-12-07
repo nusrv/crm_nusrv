@@ -45,10 +45,7 @@ export function DashboardSummary() {
 
   return (
     <>
-      <PageHeading
-        title="Operational dashboard"
-        description="Renewal windows use the configured business timezone. Queue counts represent recorded communication work; customer reminders require explicit human approval."
-      />
+      <PageHeading title="Dashboard" />
       <Notice message={error} />
       {!data ? (
         <p className="text-sm text-[var(--muted)]">Loading dashboard data…</p>
@@ -66,9 +63,8 @@ export function DashboardSummary() {
               ['Renewals ≤2 days', data.renewalWindows.within2],
               ['Expires today', data.renewalWindows.expiresToday],
               ['Awaiting customer', data.awaitingCustomer],
-              ['Cases on hold', data.renewalCasesOnHold],
               ['Queued reminders', data.queuedReminders],
-              ['Failed / stuck outbox', data.failedOrStuckOutbox],
+              ['Messages needing attention', data.failedOrStuckOutbox],
               ['Active customers', data.activeCustomers],
               ['Subscriptions', data.totalSubscriptions],
             ].map(([label, value]) => (
@@ -79,16 +75,16 @@ export function DashboardSummary() {
             ))}
           </section>
           <section className="panel mt-6">
-            <h3 className="text-lg font-semibold">Operational context</h3>
+            <h3 className="text-lg font-semibold">Records and integrations</h3>
             <div className="mt-4 grid gap-3 sm:grid-cols-3">
               <div className="rounded-xl border border-[var(--line)] p-4">
-                Legacy review: {data.awaitingLegacyReview}
+                Import rows to review: {data.awaitingLegacyReview}
               </div>
               <div className="rounded-xl border border-[var(--line)] p-4">
                 Active technical connections: {data.activeTechnicalConnections}
               </div>
               <div className="rounded-xl border border-[var(--line)] p-4">
-                Service types represented: {data.subscriptionsByServiceType.length}
+                Service types in use: {data.subscriptionsByServiceType.length}
               </div>
             </div>
           </section>

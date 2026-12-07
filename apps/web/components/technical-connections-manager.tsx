@@ -87,9 +87,7 @@ export function TechnicalConnectionsManager() {
       });
       setEditing(saved);
       saveState.markSaved();
-      setMessage(
-        'Technical Connection saved. Credentials were encrypted and the change was audited.',
-      );
+      setMessage('Technical connection saved.');
       setError('');
       await load().catch(() => setError('Saved successfully, but the list could not be refreshed.'));
     } catch (cause) {
@@ -178,16 +176,17 @@ export function TechnicalConnectionsManager() {
                 <option value="false">Disabled</option>
               </select>
             </label>
-            <label className="field field-wide">
-              <span>Capabilities (JSON)</span>
-              <textarea
-                defaultValue={
-                  editing?.capabilities ? JSON.stringify(editing.capabilities, null, 2) : '{}'
-                }
-                name="capabilities"
-                rows={4}
-              />
-            </label>
+            <details className="field-wide">
+              <summary>Advanced connection options</summary>
+              <label className="field">
+                <span>Capabilities (JSON)</span>
+                <textarea
+                  defaultValue={editing?.capabilities ? JSON.stringify(editing.capabilities, null, 2) : ''}
+                  name="capabilities"
+                  rows={4}
+                />
+              </label>
+            </details>
             <label className="field field-wide">
               <span>
                 {editing?.credentialsConfigured
@@ -208,7 +207,7 @@ export function TechnicalConnectionsManager() {
             )}
             <div className="field-wide flex gap-3">
               <button className="button-primary" disabled={saveState.busy} type="submit">
-                Save secure configuration
+                Save
               </button>
               <button className="button-secondary" disabled={saveState.busy} onClick={() => setFormOpen(false)} type="button">
                 Cancel

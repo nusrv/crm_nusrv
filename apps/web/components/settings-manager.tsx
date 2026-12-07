@@ -106,11 +106,7 @@ function EffectiveStatusCell({ status }: { status: MailChannelStatus }) {
   return (
     <span>
       {EFFECTIVE_STATUS_LABEL[status.effective]}
-      <br />
-      <span className="muted">
-        Configured: {status.configured ? 'Yes' : 'No'} · Enabled: {status.operationallyEnabled ? 'Yes' : 'No'} · Deployment
-        adapter: {status.deploymentAdapter === 'REAL' ? 'Real' : 'Mock'}
-      </span>
+      {status.deploymentAdapter === 'MOCK' && <span className="muted"> · Test mode</span>}
     </span>
   );
 }
@@ -153,7 +149,7 @@ export function SettingsManager() {
           <h2 className="text-lg font-semibold">{group.title}</h2>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {group.links.map(link => <Link href={link.href} key={link.href} className="rounded-lg border border-[var(--line)] p-3 hover:bg-[var(--surface)]">
-              <strong>{link.label}</strong><p className="muted mt-1 text-sm">{link.description}</p>
+              <strong>{link.label}</strong>
             </Link>)}
           </div>
         </section>)}
@@ -162,7 +158,7 @@ export function SettingsManager() {
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <button className="button-secondary" type="button" onClick={() => setTab('mail')}>Mail settings</button>
             <button className="button-secondary" type="button" onClick={() => setTab('health')}>Integration health</button>
-            <button className="button-secondary" type="button" onClick={() => setTab('ai')}>Advanced: AI — inactive</button>
+            <button className="button-secondary" type="button" onClick={() => setTab('ai')}>AI settings — inactive</button>
           </div>
         </section>}
         {!groups.length && !canViewIntegrations && <Notice message="No settings are available for your current role." />}
@@ -306,7 +302,7 @@ function MailSettingsSection({ canManage }: { canManage: boolean }) {
       setAuthMode(saved.authMode ?? 'BASIC');
       saveState.markSaved();
       setError('');
-      setMessage('Mail configuration saved. Credentials (if provided) were encrypted and the change was audited.');
+      setMessage('Mail configuration saved.');
       await load().catch(() => setError('Settings saved, but the list could not be refreshed.'));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Save failed.');
