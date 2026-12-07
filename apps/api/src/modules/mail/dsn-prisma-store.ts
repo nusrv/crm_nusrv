@@ -86,6 +86,7 @@ function resolutionTransaction(tx: Prisma.TransactionClient, audit: Auditor): Re
     async lockCurrentActor(context) {
       // Lock the user, owned session and role membership before the task. A
       // concurrent logout, account disable or role removal must wait or abort.
+      await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${context.actorId} FOR UPDATE`;
       const user = await tx.user.findUnique({ where: { id: context.actorId }, select: { id: true, active: true } });
       if (!user || user.id !== context.actorId || !user.active) return null;
