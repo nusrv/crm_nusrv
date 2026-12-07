@@ -25,6 +25,20 @@ const prisma = new PrismaClient({
 
 async function main(): Promise<void> {
   await prisma.$transaction(async (tx) => {
+    // Seed uses the same role-first administrative lock as live master-data and
+    // staff retirement. On an empty database, bootstrap the role before locking.
+    const adminSeed = roleSeeds.find(role => role.code === 'ADMIN');
+    if (!adminSeed) throw new Error('ADMIN role seed is required.');
+    await tx.role.upsert({ where: { code: 'ADMIN' }, update: {}, create: adminSeed });
+    await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
+    for (const role of roleSeeds) {
+      await tx.role.upsert({
+        where: { code: role.code },
+        update: { name: role.name, description: role.description },
+        create: role,
+      });
+    }
+
     const deletedIssuers = await tx.auditEvent.findMany({ where: { eventKey: 'billing_entity.deleted', subjectType: 'BillingEntity' }, select: { oldState: true } });
     const deletedIssuerCodes = new Set(deletedIssuers.flatMap(event => {
       const value = event.oldState;
@@ -133,14 +147,6 @@ async function main(): Promise<void> {
         where: { code: rule.code },
         update: {},
         create: rule,
-      });
-    }
-
-    for (const role of roleSeeds) {
-      await tx.role.upsert({
-        where: { code: role.code },
-        update: { name: role.name, description: role.description },
-        create: role,
       });
     }
 
