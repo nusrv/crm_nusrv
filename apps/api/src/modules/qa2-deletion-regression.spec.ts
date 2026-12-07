@@ -248,7 +248,11 @@ describe('QA2 expanded ADMIN local deletion', () => {
     const { audit, prisma } = harness(tx);
     const service = new MailSettingsService(prisma as never, {} as never, audit as never, {} as never, {} as never, {} as never, {} as never);
     await expect(service.remove('m', actor)).resolves.toEqual({ id: 'm', deleted: true });
+    expect(tx.mailDsnReview.count).toHaveBeenCalledWith({ where: { mailConfigurationLiveId: 'm' } });
+    expect(tx.mailDsnReview.count.mock.invocationCallOrder[0]!).toBeLessThan(tx.mailConfiguration.delete.mock.invocationCallOrder[0]!);
     expect(tx.mailConfiguration.delete).toHaveBeenCalledWith({ where: { id: 'm' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'settings.mail.deleted',
+      metadata: expect.objectContaining({ detachedReviews: 1 }) }), tx);
     expect(tx.communicationThread.updateMany).toHaveBeenCalledWith({ where: { mailConfigurationLiveId: 'm' }, data: {
       mailConfigurationLiveId: null, mailConfigurationLabelSnapshot: 'Company mail', mailConfigurationEnvironmentSnapshot: 'PRODUCTION',
     } });
