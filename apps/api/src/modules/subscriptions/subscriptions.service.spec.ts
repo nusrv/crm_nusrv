@@ -609,3 +609,25 @@ describe('SubscriptionsService historical currency', () => {
     await expect(service.findOne('s')).resolves.toEqual({ ...stored, currentExchangeRateToJod: null, currentExchangeRateEffectiveDate: null, currentSellingPriceJod: null });
   });
 });
+
+describe('QA2 subscription write concurrency', () => {
+  it('rejects a subscription changed after the initial read before writing stale dates or prices', async () => {
+    const old = {
+      id: 's', customerId: 'c', serviceTypeId: 't', servicePackageId: null,
+      currency: 'JOD', currencyDefinitionCode: 'JOD', currencyDefinition: null,
+      startDate: new Date('2026-01-01'), renewalDate: new Date('2027-01-01'),
+      renewalIntervalMonths: 12, sellingPrice: '100.000', updatedAt: new Date('2026-12-01'),
+    };
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 's' }])),
+      subscription: { findUnique: jest.fn(() => Promise.resolve({ ...old, updatedAt: new Date('2026-12-02') })), update: jest.fn() },
+    };
+    const prisma = {
+      subscription: { findUnique: jest.fn(() => Promise.resolve(old)) },
+      $transaction: (callback: (client: typeof tx) => unknown) => callback(tx),
+    };
+    const service = new SubscriptionsService(prisma as never, {} as never, {} as never);
+    await expect(service.update('s', { notes: 'Edited' }, { actorId: 'admin' })).rejects.toThrow('Subscription changed');
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+  });
+});
