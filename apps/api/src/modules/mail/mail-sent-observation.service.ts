@@ -33,6 +33,7 @@ export class MailSentObservationService {
   }
 
   private async requireAdmin(tx: Prisma.TransactionClient, actor: VerifiedAccessContext) {
+    await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${actor.actorId} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM auth_sessions WHERE id = ${actor.sessionId} FOR UPDATE`;
     const user = await tx.user.findUnique({ where: { id: actor.actorId }, select: { active: true } });
