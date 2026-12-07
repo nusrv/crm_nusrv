@@ -323,12 +323,19 @@ export class InvoicesService {
       this.toCalculationInput(line, undefined, null, periodStart, periodEnd)));
     try {
       return await this.prisma.$transaction(async (tx) => {
+        // Serialize issuer retirement, numbering and customer reassignment with draft creation.
+        // Lock the issuer first (same order as issuer deletion), then the registered customer.
+        const issuers = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM billing_entities WHERE id = ${input.billingEntityId} FOR UPDATE`;
+        if (issuers.length !== 1) throw new BadRequestException('Choose an active invoice issuer.');
+        if (input.customerId) {
+          await tx.$queryRaw`SELECT id FROM customers WHERE id = ${input.customerId} FOR UPDATE`;
+        }
         const customer = input.customerId
           ? await tx.customer.findUnique({ where: { id: input.customerId }, include: {
               phoneNumbers: { where: { active: true }, orderBy: [{ primary: 'desc' }, { createdAt: 'asc' }], take: 1 },
             } })
           : null;
-        if (input.customerId && (!customer || customer.billingEntityId !== input.billingEntityId || customer.billingEntityLiveId === null ||
+        if (input.customerId && (!customer || customer.billingEntityId !== input.billingEntityId || customer.billingEntityLiveId !== input.billingEntityId ||
             customer.status !== 'ACTIVE')) {
           throw new BadRequestException('Choose an active customer belonging to the invoice issuer.');
         }
