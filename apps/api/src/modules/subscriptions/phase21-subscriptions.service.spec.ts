@@ -51,6 +51,7 @@ describe('Phase 2.1 subscription package snapshots', () => {
         Promise.resolve(callback(tx)),
       ),
     };
+    Object.assign(tx, { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'locked' }])), customer: prisma.customer, serviceType: prisma.serviceType, servicePackage: prisma.servicePackage, currency: prisma.currency });
     const audit = { record: jest.fn(() => Promise.resolve(undefined)) };
     const subscriptionCode = { next: jest.fn(() => Promise.resolve('SUB-P21')) };
     const service = new SubscriptionsService(
