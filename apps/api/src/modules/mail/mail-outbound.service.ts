@@ -26,6 +26,7 @@ import { MailHealthService } from './mail-health.service';
 import { hasRecordedSmtpAcceptance } from './outbound-resend-policy';
 import { generateStableMessageId } from './mail-message-id.util';
 import { sameOutboundConnection } from './mailbox-issuer-policy';
+import { lockOutboundMailbox, MailboxChangedBeforeAttemptError } from './outbound-mailbox-fence';
 import { MAIL_TRANSPORT, type MailTransport } from './mail-transport';
 import { MailThreadResolutionService } from './mail-thread-resolution.service';
 import { STALE_PROCESSING_LEASE_MS } from './mail-timing.constants';
@@ -191,7 +192,7 @@ export class MailOutboundService {
           recipient: currentRecipient,
           ...(ccAddresses.length ? { ccAddresses } : {}),
           authorizedBy: freshRow.manualApprovedBy,
-        }, freshRow),
+        }, freshRow, materialized.mailConfiguration),
         (attemptId) => this.transport.send(
           {
             attemptId,
@@ -214,6 +215,9 @@ export class MailOutboundService {
       if (error instanceof OwnershipLostError) return 'conflict';
       if (error instanceof PreAttemptEligibilityChangedError) {
         return await this.resolveNonEligible(outboxId, error.row, { kind: 'cancel', reason: error.reason }, leaseToken);
+      }
+      if (error instanceof MailboxChangedBeforeAttemptError) {
+        return await this.deferToQueued(outboxId, 'mail_configuration_unusable:MAILBOX_CHANGED_BEFORE_ATTEMPT', leaseToken) ? 'deferred' : 'conflict';
       }
       if (error instanceof PinnedMailboxConflictError) {
         return await this.deferToQueued(outboxId, 'mail_configuration_unusable:PINNED_MESSAGE_IDENTITY_CONFLICT', leaseToken) ? 'deferred' : 'conflict';
@@ -296,6 +300,7 @@ export class MailOutboundService {
   }
 
   private async evaluateEligibility(row: OutboxContext, now: Date): Promise<EligibilityResult> {
+    if (row.customer.billingEntityLiveId === null) return { kind: 'cancel', reason: 'issuer_removed' };
     if (row.subscription.customerId !== row.customerId || row.renewalCase.subscriptionId !== row.subscriptionId) return { kind: 'cancel', reason: 'outbox_customer_subscription_case_mismatch' };
     if (row.renewalCase.dueDate.getTime() !== row.subscription.renewalDate.getTime()) return { kind: 'cancel', reason: 'subscription_renewal_cycle_changed' };
     if (row.audience === ReminderAudience.CUSTOMER &&
@@ -556,15 +561,17 @@ export class MailOutboundService {
     lease: Date,
     evidence: { messageId: string; mailConfigurationId: string; recipient: string; ccAddresses?: string[]; authorizedBy: string | null },
     row: OutboxContext,
+    expectedMailbox: MailConfiguration,
   ): Promise<string | null> {
     const attemptId = randomUUID();
     return this.prisma.$transaction(async (tx) => {
       // The final eligibility read alone is not a transactional fence. Serialize with
       // subscription/customer edits before recording the attempt, without holding locks
       // across the external SMTP operation. Changes after this boundary are in-flight.
+      const mailbox = await lockOutboundMailbox(tx, expectedMailbox);
+      if (mailbox === 'MISSING') throw new PreAttemptEligibilityChangedError(row, 'mailbox_removed_before_attempt');
+      if (mailbox === 'CHANGED') throw new MailboxChangedBeforeAttemptError();
       if (!(await this.lockCurrentDispatchCycle(tx, row))) throw new PreAttemptEligibilityChangedError(row, 'subscription_or_issuer_changed_before_attempt');
-      const mailbox = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM mail_configurations WHERE id = ${evidence.mailConfigurationId} AND enabled = TRUE AND outbound_send_enabled = TRUE FOR UPDATE`;
-      if (!mailbox.length) throw new PreAttemptEligibilityChangedError(row, 'mailbox_removed_or_disabled_before_attempt');
       // Serialize a manually authorized resend with any late SMTP acceptance for the
       // ORIGINAL message. recordSuccess() updates that original outbox and writes its
       // acceptance evidence in one transaction; locking its row here makes evidence

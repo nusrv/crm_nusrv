@@ -137,6 +137,7 @@ function harness(options: {
       Promise.resolve(
         cb({
           $queryRaw: jest.fn(() => Promise.resolve([{ id: options.row.id }])),
+          mailConfiguration: { findUnique: jest.fn(() => Promise.resolve(mailConfiguration)) },
           operatorReplyOutbox: { updateMany: operatorReplyOutbox.updateMany },
           emailMessage: { update: emailMessageUpdate },
         }),

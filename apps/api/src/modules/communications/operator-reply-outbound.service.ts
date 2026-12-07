@@ -9,6 +9,7 @@ import { CustomerEmailResolutionService } from '../customers/customer-email-reso
 import { MailConfigurationResolverService } from '../mail/mail-configuration-resolver.service';
 import { MailHealthService } from '../mail/mail-health.service';
 import { sameOutboundConnection } from '../mail/mailbox-issuer-policy';
+import { lockOutboundMailbox, MailboxChangedBeforeAttemptError } from '../mail/outbound-mailbox-fence';
 import { hasRecordedSmtpAcceptance } from '../mail/outbound-resend-policy';
 import { MAIL_TRANSPORT, type MailTransport } from '../mail/mail-transport';
 import { STALE_PROCESSING_LEASE_MS } from '../mail/mail-timing.constants';
@@ -164,7 +165,7 @@ export class OperatorReplyOutboundService {
           mailConfigurationId: eligibility.mailConfiguration.id,
           recipient: currentRecipient,
           authorizedBy: row.actorId,
-        }, row),
+        }, row, eligibility.mailConfiguration),
         (attemptId) => this.transport.send(
           {
             attemptId,
@@ -189,7 +190,8 @@ export class OperatorReplyOutboundService {
       );
     } catch (error) {
       if (error instanceof OwnershipLostError) return 'conflict';
-      if (error instanceof MailboxUnavailableBeforeAttemptError) return this.resolveNonEligible(outboxId, { kind: 'cancel', reason: 'mailbox_removed_or_disabled_before_attempt' }, leaseToken);
+      if (error instanceof MailboxUnavailableBeforeAttemptError) return this.resolveNonEligible(outboxId, { kind: 'cancel', reason: 'mailbox_or_issuer_removed_before_attempt' }, leaseToken);
+      if (error instanceof MailboxChangedBeforeAttemptError) return this.resolveNonEligible(outboxId, { kind: 'defer', reason: 'mail_configuration_unusable:MAILBOX_CHANGED_BEFORE_ATTEMPT' }, leaseToken);
       throw error;
     }
   }
@@ -381,11 +383,18 @@ export class OperatorReplyOutboundService {
     lease: Date,
     evidence: { messageId: string; mailConfigurationId: string; recipient: string; authorizedBy: string },
     row: OutboxContext,
+    expectedMailbox: MailConfiguration,
   ): Promise<string | null> {
     const attemptId = randomUUID();
     return this.prisma.$transaction(async (tx) => {
-      const mailbox = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM mail_configurations WHERE id = ${evidence.mailConfigurationId} AND enabled = TRUE AND outbound_send_enabled = TRUE FOR UPDATE`;
-      if (!mailbox.length) throw new MailboxUnavailableBeforeAttemptError();
+      const mailbox = await lockOutboundMailbox(tx, expectedMailbox);
+      if (mailbox === 'MISSING') throw new MailboxUnavailableBeforeAttemptError();
+      if (mailbox === 'CHANGED') throw new MailboxChangedBeforeAttemptError();
+      // The customer may have been reassigned after the earlier eligibility read.
+      const issuer = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM customers WHERE id = ${row.thread.customerId}
+        AND billing_entity_id = ${expectedMailbox.billingEntityId} AND billing_entity_live_id = billing_entity_id FOR UPDATE`;
+      if (!issuer.length) throw new MailboxUnavailableBeforeAttemptError();
       // Pair the original reply row lock with its acceptance evidence check. A late
       // original acceptance committed BEFORE this attempt cannot be overlooked;
       // a genuinely later acceptance remains the warned duplicate-delivery risk.

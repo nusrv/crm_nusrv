@@ -142,6 +142,7 @@ interface HarnessOptions {
    * call is never counted — only the ownership-guarded mutations that follow it are. */
   reclaimAfterGuardedCalls?: number;
   currentCycleAtAttempt?: boolean;
+  mailboxAtAttempt?: 'missing' | 'changed';
   currentCycleAtSuccess?: boolean;
 }
 
@@ -242,6 +243,7 @@ function buildHarness(options: HarnessOptions = {}) {
   const txLike = {
     renewalCase: { updateMany: renewalCaseUpdateMany },
     $queryRaw: jest.fn((sql: TemplateStringsArray) => {
+      if (sql.join('?').includes('FROM mail_configurations') && options.mailboxAtAttempt === 'missing') return Promise.resolve([]);
       if (sql.join('?').includes('FROM subscriptions s')) {
         const allowed = cycleChecks++ === 0 ? options.currentCycleAtAttempt : options.currentCycleAtSuccess;
         if (allowed === false) return Promise.resolve([]);
@@ -251,7 +253,7 @@ function buildHarness(options: HarnessOptions = {}) {
     communicationOutbox: { updateMany: communicationOutboxUpdateMany },
     emailMessage: { create: emailMessageCreate, update: emailMessageUpdate },
     integrationHealthEvent: { create: integrationHealthEventCreate },
-    mailConfiguration: { update: mailConfigurationUpdate },
+    mailConfiguration: { update: mailConfigurationUpdate, findUnique: jest.fn(() => Promise.resolve(options.mailboxAtAttempt === 'changed' ? { ...mailConfigurationA, outboundSendEnabled: false } : (options.pinnedConfigResolution?.usable ? options.pinnedConfigResolution.config : options.configResolution?.usable ? options.configResolution.config : mailConfigurationA))) },
   };
 
   const prisma = {
