@@ -39,7 +39,9 @@ export async function retireMailbox(tx: Prisma.TransactionClient, audit: AuditSe
   const checkpoints = await tx.mailEvidenceFolderCheckpoint.updateMany({ where: live, data: { ...detached, syncEnabled: false, lastError: 'MAILBOX_DELETED' } });
   const bindings = await tx.mailProviderEvidenceBinding.updateMany({ where: live, data: { ...detached, currentMailboxKey: null, observationEnabled: false } });
   const followups = await tx.mailDsnFollowUp.updateMany({ where: live, data: { ...detached, mailConfigurationLabelSnapshot: record.label } });
-  const reviews = await tx.mailDsnReview.updateMany({ where: live, data: { ...detached, mailConfigurationLabelSnapshot: record.label } });
+  // Reviews remain append-only. The database FK detaches their live pointer
+  // on mailbox deletion; the capture-time label and evidence remain unchanged.
+  const detachedReviews = await tx.mailDsnReview.count({ where: live });
   const health = await tx.integrationHealthEvent.deleteMany({ where: { mailConfigurationId: id } });
   if (record.billingEntityId) await audit.record({
     actorType: ActorType.USER, actorId: context.actorId, eventKey: 'settings.mail.issuer_override_deleted',
@@ -55,7 +57,7 @@ export async function retireMailbox(tx: Prisma.TransactionClient, audit: AuditSe
     newState: { deleted: true },
     metadata: { detachedThreads: threads.count, detachedMessages: messages.count, detachedReplies: replies.count,
       detachedCheckpoints: checkpoints.count, detachedBindings: bindings.count, detachedFollowUps: followups.count,
-      detachedReviews: reviews.count, healthRecordsDeleted: health.count, cancelledRenewals: cancelledRenewal.count, cancelledReplies: cancelledReply.count },
+      detachedReviews, healthRecordsDeleted: health.count, cancelledRenewals: cancelledRenewal.count, cancelledReplies: cancelledReply.count },
   }, tx);
   return { id, deleted: true };
 }
