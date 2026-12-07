@@ -44,6 +44,7 @@ export class ServicePackagesService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         await this.lockActiveServiceType(tx, input.serviceTypeId);
+        await this.lockTermCurrencies(tx, terms);
         const created = await tx.servicePackage.create({
           data: {
             ...data,
@@ -93,7 +94,22 @@ export class ServicePackagesService {
           if (!serviceTypeId && current.serviceTypeId !== requestedType)
             throw new ConflictException('Package service type changed. Reload the package.');
         }
+        let replacementTerms: Array<NonNullable<typeof terms>[number] & { active?: boolean }> | undefined;
         if (terms) {
+          // Lock currencies before reading current term flags; currency retirement
+          // uses the same order and disables its prices transactionally.
+          const available = await this.lockTermCurrencies(tx, terms, false);
+          const currentTerms = await tx.servicePackageTerm.findMany({
+            where: { servicePackageId: id },
+            select: { termMonths: true, currency: true, active: true },
+          });
+          const inactive = new Set(currentTerms.filter(term => !term.active).map(term => this.termKey(term)));
+          replacementTerms = terms.map(term => {
+            if (inactive.has(this.termKey(term))) return { ...term, active: false };
+            if (!available.has(term.currency.toUpperCase()))
+              throw new BadRequestException('Select an active currency for each new package term.');
+            return term;
+          });
           await tx.servicePackageTerm.deleteMany({ where: { servicePackageId: id } });
         }
         const updated = await tx.servicePackage.update({
@@ -103,7 +119,7 @@ export class ServicePackagesService {
             specifications: data.specifications as Prisma.InputJsonValue | undefined,
             serviceType: serviceTypeId ? { connect: { id: serviceTypeId } } : undefined,
             serviceTypeNameSnapshot: serviceTypeId ? null : undefined,
-            terms: terms ? { create: terms } : undefined,
+            terms: replacementTerms ? { create: replacementTerms } : undefined,
           },
           include: includePackage,
         });
@@ -150,8 +166,27 @@ export class ServicePackagesService {
     }
   }
 
+  private termKey(term: { termMonths: number; currency: string }): string {
+    return `${term.termMonths}:${term.currency.toUpperCase()}`;
+  }
+
+  private async lockTermCurrencies(
+    tx: Prisma.TransactionClient,
+    terms: ReadonlyArray<{ currency: string }>,
+    requireAll = true,
+  ): Promise<Set<string>> {
+    const codes = [...new Set(terms.map(term => term.currency.toUpperCase()))].sort();
+    const available = new Set<string>();
+    for (const code of codes) {
+      const rows = await tx.$queryRaw<Array<{ code: string }>>`SELECT code FROM currencies WHERE code = ${code} AND active = TRUE FOR UPDATE`;
+      if (rows.length === 1) available.add(code);
+      else if (requireAll) throw new BadRequestException('Select an active currency for each new package term.');
+    }
+    return available;
+  }
+
   private validateTerms(terms: ReadonlyArray<{ termMonths: number; currency: string }>): void {
-    const keys = terms.map((term) => `${term.termMonths}:${term.currency.toUpperCase()}`);
+    const keys = terms.map(term => this.termKey(term));
     if (new Set(keys).size !== keys.length) {
       throw new BadRequestException('Package terms must be unique by interval and currency.');
     }
