@@ -42,7 +42,9 @@ export class CustomerEmailResolutionService {
     client: PrismaClientLike = this.prisma,
   ): Promise<ResolvedCustomerRecipient | null> {
     const activePrimary = await client.customerEmailAddress.findFirst({
-      where: { customerId, primary: true, active: true },
+      where: { customerId, primary: true, active: true,
+        OR: [{ contactId: null }, { contact: { customerId, active: true } }],
+      },
       orderBy: { createdAt: 'asc' },
       select: { email: true },
     });
