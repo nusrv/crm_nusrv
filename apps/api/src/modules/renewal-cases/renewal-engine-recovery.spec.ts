@@ -228,6 +228,7 @@ describe('RenewalEngineService — overdue enrollment (Slice B §3/§4)', () => 
   function overdueSubscriptionFixture(id = 'sub-overdue-1') {
     return {
       id,
+      customerId: 'customer-1',
       startDate: new Date('2020-01-01T00:00:00.000Z'),
       renewalDate: new Date('2026-08-01T00:00:00.000Z'),
       billingFrequency: 'ANNUAL',
