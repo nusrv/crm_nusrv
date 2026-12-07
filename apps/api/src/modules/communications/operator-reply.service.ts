@@ -92,8 +92,8 @@ export class OperatorReplyService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         await requireCurrentOperator(tx, actorId);
-        const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM communication_threads WHERE id = ${threadId} FOR UPDATE`;
-        if (!parent.length) throw new NotFoundException('Communication thread not found.');
+        // Acquire mailbox/customer/thread locks only after resolving the original
+        // immutable identity; do not invert mailbox retirement's lock order.
         if (await isDeletedOutboxRequest(tx, 'OperatorReplyOutbox', idempotencyKey, actorId, outboxId)) {
           throw new ConflictException('This sending request was deleted. Prepare a new reply.');
         }
@@ -108,11 +108,6 @@ export class OperatorReplyService {
           include: { thread: true, emailMessage: true, mailConfiguration: true },
         });
         if (!original) throw new NotFoundException('Reply not found.');
-        if (original.status !== 'FAILED' || !original.smtpUncertain ||
-            await hasRecordedSmtpAcceptance(tx, 'OperatorReplyOutbox', outboxId) ||
-            await tx.operatorReplyOutbox.findUnique({ where: { resendOfId: outboxId } })) {
-          throw new ConflictException('This reply is not eligible for an authorized resend.');
-        }
         const customerId = original.thread.customerId;
         if (!customerId || (await this.emailResolution.resolvePrimaryRecipient(customerId, tx))?.email !== original.recipient)
           throw new ConflictException('The original recipient is no longer registered for this thread.');
@@ -120,6 +115,16 @@ export class OperatorReplyService {
         if (!issuer || original.thread.mailConfigurationId !== original.mailConfigurationId) throw new UnprocessableEntityException('Reply mailbox issuer mismatch.');
         const config = await this.mailConfigResolver.resolveIssuerPinned(original.mailConfiguration, issuer.billingEntityId, { checkCutover: false });
         if (!config.usable) throw new UnprocessableEntityException('Reply mailbox is unavailable.');
+        await this.lockReplyBinding(tx, threadId, customerId, config.config, original.recipient);
+        await tx.$queryRaw`SELECT id FROM operator_reply_outbox WHERE id = ${outboxId} FOR UPDATE`;
+        const current = await tx.operatorReplyOutbox.findFirst({ where: { id: outboxId, threadId } });
+        if (!current || current.status !== 'FAILED' || !current.smtpUncertain ||
+            current.emailMessageId !== original.emailMessageId || current.recipient !== original.recipient ||
+            current.mailConfigurationId !== original.mailConfigurationId ||
+            await hasRecordedSmtpAcceptance(tx, 'OperatorReplyOutbox', outboxId) ||
+            await tx.operatorReplyOutbox.findUnique({ where: { resendOfId: outboxId } })) {
+          throw new ConflictException('This reply is not eligible for an authorized resend.');
+        }
         const now = this.clock.now();
         const { subject, bodyText, inReplyTo, references } = original.emailMessage;
         const message = await tx.emailMessage.create({
@@ -142,7 +147,7 @@ export class OperatorReplyService {
           metadata: { resendOfId: outboxId, duplicateRiskAcknowledged: true, emailMessageId: message.id },
         }, tx);
         return this.toResult(queued);
-      });
+      }, { isolationLevel: 'ReadCommitted' });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
         const existing = await this.prisma.operatorReplyOutbox.findUnique({ where: { actorId_idempotencyKey: { actorId, idempotencyKey } } });
@@ -272,7 +277,7 @@ export class OperatorReplyService {
           tx,
         );
         return outbox;
-      });
+      }, { isolationLevel: 'ReadCommitted' });
       return this.toResult(created);
     } catch (error) {
       // §15 — a genuine concurrent double-submit with the SAME (actorId, idempotencyKey): the
