@@ -352,6 +352,7 @@ describe('InvoicesService independent manual drafts (P1.1)', () => {
       }));
     });
     const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'entity-1' }])),
       invoiceSequence: { upsert: jest.fn(() => Promise.resolve({ year: 2026, lastValue: 2 })) },
       billingEntity: { update: jest.fn(() => Promise.resolve(issuer)) },
       customer: { findUnique: jest.fn(() => Promise.resolve(customer)) },
@@ -404,7 +405,7 @@ describe('InvoicesService independent manual drafts (P1.1)', () => {
   });
 
   it('snapshots a registered buyer and primary active phone without a fake subscription', async () => {
-    const customer = { ...subscription().customer, id: 'customer-1', billingEntityId: 'entity-1' };
+    const customer = { ...subscription().customer, id: 'customer-1', billingEntityId: 'entity-1', billingEntityLiveId: 'entity-1' };
     const h = manualHarness(true, customer);
     const result = await h.service.createManualDraft({
       ...oneTimeInput, customerId: 'customer-1', customerNameEn: undefined,
@@ -420,6 +421,31 @@ describe('InvoicesService independent manual drafts (P1.1)', () => {
     const h = manualHarness(true, { ...subscription().customer, id: 'customer-1', billingEntityId: 'another-issuer' });
     await expect(h.service.createManualDraft({ ...oneTimeInput, customerId: 'customer-1' }, context)).rejects.toThrow('belonging to the invoice issuer');
     await expect(h.service.createManualDraft({ ...oneTimeInput, customerNameEn: ' ' }, context)).rejects.toThrow('buyer name');
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it('locks issuer and customer before reading the current buyer and allocating numbering', async () => {
+    const h = manualHarness(true, { ...subscription().customer, id: 'customer-1', billingEntityId: 'entity-1', billingEntityLiveId: 'entity-1' });
+    await h.service.createManualDraft({ ...oneTimeInput, customerId: 'customer-1' }, context);
+    expect(h.tx.$queryRaw).toHaveBeenCalledTimes(2);
+    expect(h.tx.$queryRaw.mock.invocationCallOrder[1]!).toBeLessThan(h.tx.customer.findUnique.mock.invocationCallOrder[0]!);
+    expect(h.tx.customer.findUnique.mock.invocationCallOrder[0]!).toBeLessThan(h.tx.invoiceSequence.upsert.mock.invocationCallOrder[0]!);
+  });
+
+  it('rejects a stale or detached live issuer binding before allocating numbering', async () => {
+    for (const billingEntityLiveId of [null, 'another-issuer']) {
+      const h = manualHarness(true, { ...subscription().customer, id: 'customer-1', billingEntityId: 'entity-1', billingEntityLiveId });
+      await expect(h.service.createManualDraft({ ...oneTimeInput, customerId: 'customer-1' }, context)).rejects.toThrow('belonging to the invoice issuer');
+      expect(h.tx.invoiceSequence.upsert).not.toHaveBeenCalled();
+      expect(h.create).not.toHaveBeenCalled();
+    }
+  });
+
+  it('rejects a deleted issuer before allocating numbering', async () => {
+    const h = manualHarness();
+    h.tx.$queryRaw.mockResolvedValueOnce([]);
+    await expect(h.service.createManualDraft(oneTimeInput, context)).rejects.toThrow('active invoice issuer');
+    expect(h.tx.invoiceSequence.upsert).not.toHaveBeenCalled();
     expect(h.create).not.toHaveBeenCalled();
   });
 
