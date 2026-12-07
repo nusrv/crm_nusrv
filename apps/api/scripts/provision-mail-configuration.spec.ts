@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import { renderProvisioningSummary, runMailProvisioning } from './provision-mail-configuration';
+import { guardedMailProvisioningClient, renderProvisioningSummary, runMailProvisioning } from './provision-mail-configuration';
 import type { MailConfigurationUpsertClient, MailProvisioningEnv } from './provision-mail-configuration';
 
 const OAUTH_ENV: MailProvisioningEnv = {
@@ -189,5 +189,39 @@ describe('runMailProvisioning', () => {
     const rendered = renderProvisioningSummary(result);
 
     expect(rendered).not.toContain('super-secret-basic-password');
+  });
+});
+
+describe('guarded mailbox CLI adapter', () => {
+  function harness(existing: Record<string, unknown> | null, activeIssuer = true) {
+    const upsert = jest.fn(() => Promise.resolve({ id: 'mailbox', scopeKey: 'BILLING_ENTITY:be-1', enabled: false }));
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'locked' }])),
+      billingEntity: { findFirst: jest.fn(() => Promise.resolve(activeIssuer ? { id: 'be-1' } : null)) },
+      mailConfiguration: { findUnique: jest.fn(() => Promise.resolve(existing)), findMany: jest.fn(() => Promise.resolve([])), upsert },
+      auditEvent: { create: jest.fn() },
+    };
+    const prisma = { $transaction: (cb: (client: typeof tx) => unknown) => cb(tx) };
+    return { client: guardedMailProvisioningClient(prisma as never), tx, upsert };
+  }
+
+  it('rejects a deleted issuer before a direct CLI write', async () => {
+    const h = harness(null, false);
+    await expect(runMailProvisioning(BASIC_ENV, { encryption: fakeEncryption(), prisma: h.client, dryRun: false })).rejects.toThrow('active billing entity');
+    expect(h.upsert).not.toHaveBeenCalled();
+  });
+
+  it('refuses to replace an existing physical mailbox identity', async () => {
+    const h = harness({ id: 'mailbox', scopeKey: 'BILLING_ENTITY:be-1', smtpUsername: 'different@example.test' });
+    await expect(runMailProvisioning(BASIC_ENV, { encryption: fakeEncryption(), prisma: h.client, dryRun: false })).rejects.toThrow('mailbox identity');
+    expect(h.upsert).not.toHaveBeenCalled();
+  });
+
+  it('creates a non-operational mailbox with an audit record and no credential metadata', async () => {
+    const h = harness(null);
+    await runMailProvisioning(BASIC_ENV, { encryption: fakeEncryption(), prisma: h.client, dryRun: false });
+    expect(h.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ inboundSyncEnabled: false, outboundSendEnabled: false }) }));
+    expect(h.tx.auditEvent.create).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(h.tx.auditEvent.create.mock.calls)).not.toContain('ciphertext');
   });
 });
