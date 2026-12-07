@@ -685,7 +685,7 @@ export class InvoicesService {
     const preflight = await this.preflight(id);
     if (!preflight.valid) {
       throw new BadRequestException({
-        message: 'Invoice preflight has blocking failures.',
+        message: preflight.checks.filter(check => check.status === 'FAIL').map(check => check.message).join(' ') || 'Review the required invoice details.',
         preflight,
       });
     }
@@ -758,7 +758,7 @@ export class InvoicesService {
     );
     const preflight = this.preflightService.validate(oldState);
     if (!preflight.valid || !oldState.billingEntity?.active) {
-      throw new BadRequestException({ message: 'Invoice and issuer details must pass preflight.', preflight });
+      throw new BadRequestException({ message: !oldState.billingEntity?.active ? 'An active legal issuer is required.' : preflight.checks.filter(check => check.status === 'FAIL').map(check => check.message).join(' ') || 'Review the required invoice details.', preflight });
     }
     const presentation = readIssuerPresentation(oldState.issuerPresentationSnapshot) ??
       snapshotPresentation({ issuerType: oldState.billingEntity?.issuerType ?? oldState.issuerTypeSnapshot });
