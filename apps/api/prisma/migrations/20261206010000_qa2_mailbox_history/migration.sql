@@ -49,13 +49,25 @@ ALTER TABLE `mail_dsn_follow_ups` ADD CONSTRAINT `qa2_followup_mail_live_fk` FOR
 ALTER TABLE `mail_dsn_follow_ups` ADD CONSTRAINT `qa2_followup_mail_live_ck` CHECK (`mail_configuration_live_id` IS NULL OR `mail_configuration_live_id` = `mail_configuration_id`);
 CREATE TRIGGER `qa2_followup_mail_pin` BEFORE INSERT ON `mail_dsn_follow_ups` FOR EACH ROW SET NEW.`mail_configuration_live_id` = NEW.`mail_configuration_id`;
 
+-- DSN review evidence is append-only. The existing BEFORE UPDATE trigger
+-- also rejects migration backfills, so suspend it only for the two new metadata
+-- columns during this offline migration, and restore it immediately.
 ALTER TABLE `mail_dsn_reviews` ADD COLUMN `mail_configuration_live_id` VARCHAR(36) NULL, ADD COLUMN `mail_configuration_label_snapshot` VARCHAR(191) NULL;
-UPDATE `mail_dsn_reviews` SET `mail_configuration_live_id` = `mail_configuration_id`;
+DROP TRIGGER `mail_dsn_reviews_no_update`;
+UPDATE `mail_dsn_reviews` r JOIN `mail_configurations` m ON m.id = r.mail_configuration_id
+SET r.mail_configuration_live_id = m.id, r.mail_configuration_label_snapshot = m.label;
+CREATE TRIGGER `mail_dsn_reviews_no_update` BEFORE UPDATE ON `mail_dsn_reviews`
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Review evidence is append-only';
 ALTER TABLE `mail_dsn_reviews` DROP FOREIGN KEY `mail_dsn_reviews_config_fk`;
 CREATE INDEX `qa2_review_mail_live_idx` ON `mail_dsn_reviews` (`mail_configuration_live_id`);
-ALTER TABLE `mail_dsn_reviews` ADD CONSTRAINT `qa2_review_mail_live_fk` FOREIGN KEY (`mail_configuration_live_id`) REFERENCES `mail_configurations`(`id`) ON DELETE RESTRICT ON UPDATE RESTRICT;
-ALTER TABLE `mail_dsn_reviews` ADD CONSTRAINT `qa2_review_mail_live_ck` CHECK (`mail_configuration_live_id` IS NULL OR `mail_configuration_live_id` = `mail_configuration_id`);
-CREATE TRIGGER `qa2_review_mail_pin` BEFORE INSERT ON `mail_dsn_reviews` FOR EACH ROW SET NEW.`mail_configuration_live_id` = NEW.`mail_configuration_id`;
+-- MariaDB foreign-key actions do not activate row triggers. Only the live
+-- reference is nulled on mailbox retirement; original evidence remains immutable.
+-- The insert pin and restored update trigger enforce identity equality without
+-- a CHECK constraint over a column subject to a referential SET NULL action.
+ALTER TABLE `mail_dsn_reviews` ADD CONSTRAINT `qa2_review_mail_live_fk` FOREIGN KEY (`mail_configuration_live_id`) REFERENCES `mail_configurations`(`id`) ON DELETE SET NULL ON UPDATE RESTRICT;
+CREATE TRIGGER `qa2_review_mail_pin` BEFORE INSERT ON `mail_dsn_reviews` FOR EACH ROW
+SET NEW.`mail_configuration_live_id` = NEW.`mail_configuration_id`,
+    NEW.`mail_configuration_label_snapshot` = (SELECT m.label FROM `mail_configurations` m WHERE m.id = NEW.`mail_configuration_id`);
 
 -- New direct inserts must retain the former live issuer FK invariant.
 CREATE TRIGGER `qa2_customer_issuer_pin` BEFORE INSERT ON `customers` FOR EACH ROW SET NEW.`billing_entity_live_id` = NEW.`billing_entity_id`;
