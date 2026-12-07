@@ -1132,6 +1132,9 @@ export class LegacyImportService {
         customerId = customer.id;
       }
 
+      // A mapping may have been reviewed long before approval. Lock and revalidate
+      // current catalog rows before allocating any subscription numbers.
+      await this.lockApprovedSubscriptionCatalog(tx, mapping.subscriptions);
       const subscriptions = [];
       for (const subscriptionInput of mapping.subscriptions) {
         const { identifiers, ...liveSubscriptionInput } = subscriptionInput;
@@ -1248,6 +1251,27 @@ export class LegacyImportService {
       SELECT id FROM customers WHERE id = ${customerId}
         AND billing_entity_id = ${issuerId} AND billing_entity_live_id = billing_entity_id FOR UPDATE`;
     if (!customer.length) throw new ConflictException('The selected customer’s issuer changed. Review this import row again.');
+  }
+
+  private async lockApprovedSubscriptionCatalog(
+    tx: Prisma.TransactionClient,
+    subscriptions: LegacySubscriptionMappingDto[],
+  ) {
+    for (const id of [...new Set(subscriptions.map(entry => entry.serviceTypeId))].sort()) {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM service_types WHERE id = ${id} AND active = TRUE FOR UPDATE`;
+      if (rows.length !== 1) throw new ConflictException('A mapped Service Type changed. Review this import row again.');
+    }
+    for (const code of [...new Set(subscriptions.map(entry => entry.currency))].sort()) {
+      await tx.$queryRaw`SELECT code FROM currencies WHERE code = ${code} FOR UPDATE`;
+    }
+    const packages = subscriptions.filter(entry => entry.servicePackageId)
+      .sort((a, b) => a.servicePackageId!.localeCompare(b.servicePackageId!));
+    for (const entry of packages) {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM service_packages WHERE id = ${entry.servicePackageId}
+        AND service_type_id = ${entry.serviceTypeId} AND active = TRUE FOR UPDATE`;
+      if (rows.length !== 1) throw new ConflictException('A mapped package changed. Review this import row again.');
+    }
   }
 
   private async validateReview(input: ReviewLegacyRowDto, tx: Prisma.TransactionClient): Promise<{ billingEntityId: string }> {
