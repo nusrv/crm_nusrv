@@ -14,7 +14,7 @@ describe('ServicePackagesService', () => {
     const create = jest.fn<(input: CreateArgs) => Promise<typeof created>>(() =>
       Promise.resolve(created),
     );
-    const tx = { servicePackage: { create } };
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'type-id' }])), servicePackage: { create } };
     const prisma = {
       serviceType: { findUnique: jest.fn(() => Promise.resolve({ active: true })) },
       $transaction: jest.fn((callback: (value: typeof tx) => unknown) =>
@@ -46,4 +46,55 @@ describe('ServicePackagesService', () => {
       tx,
     );
   });
+  it('rejects activation if the service type was retired after the initial lookup', async () => {
+    const oldState = { id: 'package-id', serviceTypeId: 'type-id', active: false };
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([])),
+      servicePackage: { update: jest.fn() },
+    };
+    const prisma = {
+      servicePackage: { findUnique: jest.fn(() => Promise.resolve(oldState)) },
+      $transaction: (callback: (value: typeof tx) => unknown) => callback(tx),
+    };
+    const service = new ServicePackagesService(prisma as never, {} as never);
+    await expect(service.update('package-id', { active: true }, { actorId: 'actor' }))
+      .rejects.toThrow('active Service Type');
+    expect(tx.servicePackage.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects activation when the package binding changed while acquiring locks', async () => {
+    const oldState = { id: 'package-id', serviceTypeId: 'type-id', active: false };
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'type-id' }])),
+      servicePackage: {
+        findUnique: jest.fn(() => Promise.resolve({ serviceTypeId: null })),
+        update: jest.fn(),
+      },
+    };
+    const prisma = {
+      servicePackage: { findUnique: jest.fn(() => Promise.resolve(oldState)) },
+      $transaction: (callback: (value: typeof tx) => unknown) => callback(tx),
+    };
+    const service = new ServicePackagesService(prisma as never, {} as never);
+    await expect(service.update('package-id', { active: true }, { actorId: 'actor' }))
+      .rejects.toThrow('service type changed');
+    expect(tx.servicePackage.update).not.toHaveBeenCalled();
+  });
+
+  it('allows an unrelated edit of a detached package without activating it', async () => {
+    const oldState = { id: 'package-id', serviceTypeId: null, active: false };
+    const tx = {
+      $queryRaw: jest.fn(),
+      servicePackage: { update: jest.fn(() => Promise.resolve({ ...oldState, name: 'Renamed' })) },
+    };
+    const prisma = {
+      servicePackage: { findUnique: jest.fn(() => Promise.resolve(oldState)) },
+      $transaction: (callback: (value: typeof tx) => unknown) => callback(tx),
+    };
+    const service = new ServicePackagesService(prisma as never, { record: jest.fn() } as never);
+    await expect(service.update('package-id', { name: 'Renamed' }, { actorId: 'actor' }))
+      .resolves.toMatchObject({ serviceTypeId: null, active: false });
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+  });
+
 });
