@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service';
 import type { MutationContext } from '../../common/mutation-context';
 import { throwMappedPrismaError } from '../../common/prisma-errors';
@@ -43,6 +43,7 @@ export class ServicePackagesService {
     const { terms, ...data } = input;
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await this.lockActiveServiceType(tx, input.serviceTypeId);
         const created = await tx.servicePackage.create({
           data: {
             ...data,
@@ -78,6 +79,20 @@ export class ServicePackagesService {
     const { terms, serviceTypeId, ...data } = input;
     try {
       return await this.prisma.$transaction(async (tx) => {
+        // Retirement locks the service type before detaching packages. Activation
+        // and reassignment must use the same lock order and current binding.
+        if (serviceTypeId || input.active === true) {
+          const requestedType = serviceTypeId ?? oldState.serviceTypeId;
+          if (!requestedType) throw new BadRequestException('Select a service type before activating this package.');
+          await this.lockActiveServiceType(tx, requestedType);
+          await tx.$queryRaw`SELECT id FROM service_packages WHERE id = ${id} FOR UPDATE`;
+          const current = await tx.servicePackage.findUnique({
+            where: { id }, select: { serviceTypeId: true },
+          });
+          if (!current) throw new NotFoundException('Service Package not found.');
+          if (!serviceTypeId && current.serviceTypeId !== requestedType)
+            throw new ConflictException('Package service type changed. Reload the package.');
+        }
         if (terms) {
           await tx.servicePackageTerm.deleteMany({ where: { servicePackageId: id } });
         }
@@ -140,6 +155,11 @@ export class ServicePackagesService {
     if (new Set(keys).size !== keys.length) {
       throw new BadRequestException('Package terms must be unique by interval and currency.');
     }
+  }
+
+  private async lockActiveServiceType(tx: Prisma.TransactionClient, id: string): Promise<void> {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM service_types WHERE id = ${id} AND active = TRUE FOR UPDATE`;
+    if (rows.length !== 1) throw new BadRequestException('An active Service Type is required.');
   }
 
   private async requireServiceType(id: string): Promise<void> {
