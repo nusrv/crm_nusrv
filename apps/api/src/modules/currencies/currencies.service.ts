@@ -47,16 +47,17 @@ export class CurrenciesService {
 
   async update(code: string, input: UpdateCurrencyDto, context: MutationContext) {
     const normalizedCode = code.trim().toUpperCase();
-    const oldState = await this.prisma.currency.findUnique({ where: { code: normalizedCode } });
-    if (!oldState) throw new NotFoundException('Currency not found.');
-    const data = this.normalize(normalizedCode, {
-      name: input.name ?? oldState.name,
-      rateToJod: input.rateToJod ?? oldState.rateToJod?.toString(),
-      effectiveDate: input.effectiveDate ?? oldState.effectiveDate?.toISOString(),
-      active: input.active ?? oldState.active,
-    });
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT code FROM currencies WHERE code = ${normalizedCode} FOR UPDATE`;
+        const oldState = await tx.currency.findUnique({ where: { code: normalizedCode } });
+        if (!oldState) throw new NotFoundException('Currency not found.');
+        const data = this.normalize(normalizedCode, {
+          name: input.name ?? oldState.name,
+          rateToJod: input.rateToJod ?? oldState.rateToJod?.toString(),
+          effectiveDate: input.effectiveDate ?? oldState.effectiveDate?.toISOString(),
+          active: input.active ?? oldState.active,
+        });
         const currency = await tx.currency.update({ where: { code: normalizedCode }, data });
         await this.audit.record(
           {
@@ -76,7 +77,7 @@ export class CurrenciesService {
           tx,
         );
         return currency;
-      });
+      }, { isolationLevel: 'ReadCommitted' });
     } catch (error) {
       throwMappedPrismaError(error);
     }
