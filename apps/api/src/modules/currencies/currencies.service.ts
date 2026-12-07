@@ -87,6 +87,7 @@ export class CurrenciesService {
     if (normalizedCode === 'JOD') throw new ConflictException('JOD is the base currency and cannot be deleted.');
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT code FROM currencies WHERE code = ${normalizedCode} FOR UPDATE`;
         const record = await tx.currency.findUnique({ where: { code: normalizedCode } });
         if (!record) throw new NotFoundException('Currency not found.');
         // The contract denomination and saved exchange-rate snapshots are independent
