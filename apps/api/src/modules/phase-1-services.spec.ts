@@ -57,6 +57,7 @@ describe('Phase 1 audited services', () => {
       },
       $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
     };
+    Object.assign(tx, { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'locked' }])), customer: prisma.customer, serviceType: prisma.serviceType, currency: prisma.currency });
     const audit = { record: jest.fn(() => Promise.resolve({ id: 'audit-id' })) };
     const subscriptionCode = { next: jest.fn(() => Promise.resolve('SUB-001')) };
     const service = new SubscriptionsService(
