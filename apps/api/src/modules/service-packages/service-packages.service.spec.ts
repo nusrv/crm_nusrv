@@ -103,7 +103,9 @@ describe('ServicePackagesService', () => {
     const tx = {
       $queryRaw: jest.fn<() => Promise<unknown[]>>()
         .mockResolvedValueOnce([{ code: 'USD' }])
+        .mockResolvedValueOnce([{ id: 'package-id' }])
         .mockResolvedValueOnce([{ termMonths: 12, currency: 'USD', active: false }])
+        .mockResolvedValueOnce([{ id: 'package-id' }])
         .mockResolvedValueOnce([{ termMonths: 12, currency: 'USD', active: false }]),
       servicePackageTerm: { deleteMany: jest.fn() },
       servicePackage: { update: jest.fn(() => Promise.resolve(oldState)) },
