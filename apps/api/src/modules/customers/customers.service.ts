@@ -245,12 +245,8 @@ export class CustomersService {
     input: CreateCustomerContactDto,
     context: MutationContext,
   ) {
-    if (
-      !(await this.prisma.customer.findUnique({ where: { id: customerId }, select: { id: true } }))
-    ) {
-      throw new NotFoundException('Customer not found.');
-    }
     return this.prisma.$transaction(async (tx) => {
+      await this.lockContactCustomer(tx, customerId);
       const contact = await tx.customerContact.create({ data: { ...input, customerId } });
       await this.audit.record(
         {
@@ -275,11 +271,10 @@ export class CustomersService {
     input: UpdateCustomerContactDto,
     context: MutationContext,
   ) {
-    const oldState = await this.prisma.customerContact.findFirst({
-      where: { id: contactId, customerId },
-    });
-    if (!oldState) throw new NotFoundException('Customer contact not found.');
     return this.prisma.$transaction(async (tx) => {
+      await this.lockContactCustomer(tx, customerId);
+      const oldState = await tx.customerContact.findFirst({ where: { id: contactId, customerId } });
+      if (!oldState) throw new NotFoundException('Customer contact not found.');
       const contact = await tx.customerContact.update({ where: { id: contactId }, data: input });
       await this.audit.record(
         {
@@ -301,6 +296,7 @@ export class CustomersService {
 
   async deleteContact(customerId: string, contactId: string, context: MutationContext) {
     return this.prisma.$transaction(async (tx) => {
+      await this.lockContactCustomer(tx, customerId);
       const record = await tx.customerContact.findFirst({ where: { id: contactId, customerId } });
       if (!record) throw new NotFoundException('Customer contact not found.');
       // Independent email/phone records survive; their optional contact link is SetNull.
@@ -313,6 +309,11 @@ export class CustomersService {
       }, tx);
       return { id: contactId, deleted: true };
     });
+  }
+
+  private async lockContactCustomer(tx: Prisma.TransactionClient, customerId: string) {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
+    if (!rows.length) throw new NotFoundException('Customer not found.');
   }
 
   async deactivate(id: string, context: MutationContext) {
