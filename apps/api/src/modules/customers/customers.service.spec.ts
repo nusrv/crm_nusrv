@@ -341,3 +341,16 @@ describe('CustomersService', () => {
     });
   });
 });
+
+describe('QA2 contact write fence', () => {
+  it('does not edit a contact after the customer has been deleted', async () => {
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([])),
+      customerContact: { findFirst: jest.fn(), update: jest.fn() },
+    };
+    const service = new CustomersService({ $transaction: (cb: (client: typeof tx) => unknown) => cb(tx) } as never, {} as never, {} as never, {} as never);
+    await expect(service.updateContact('customer-id', 'contact-id', {}, { actorId: 'admin' })).rejects.toThrow('Customer not found');
+    expect(tx.customerContact.findFirst).not.toHaveBeenCalled();
+    expect(tx.customerContact.update).not.toHaveBeenCalled();
+  });
+});
