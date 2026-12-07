@@ -63,6 +63,7 @@ function harness(options: {
   emailMessage?: { id: string; subject: string; bodyText: string; externalMessageId: string | null; inReplyTo: string | null; references: string | null; renewalCaseId: string | null };
   resolvedRecipient?: { email: string; source: string } | null;
   mailConfigUsable?: boolean;
+  actorActiveAtAttempt?: boolean;
   sendImpl?: () => Promise<MailAcceptance>;
   clockNow?: Date;
 }) {
@@ -136,7 +137,7 @@ function harness(options: {
     $transaction: jest.fn((cb: (tx: unknown) => unknown) =>
       Promise.resolve(
         cb({
-          $queryRaw: jest.fn(() => Promise.resolve([{ id: options.row.id }])),
+          $queryRaw: jest.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('FROM users u') && options.actorActiveAtAttempt === false ? [] : [{ id: options.row.id }])),
           mailConfiguration: { findUnique: jest.fn(() => Promise.resolve(mailConfiguration)) },
           operatorReplyOutbox: { updateMany: operatorReplyOutbox.updateMany },
           emailMessage: { update: emailMessageUpdate },
@@ -536,5 +537,14 @@ describe('OperatorReplyOutboundService (§9/§13/§14/§16)', () => {
       expect(rows.get('outbox-1')!.lastError).toBeNull();
       expect(emailMessageUpdate).toHaveBeenCalledWith({ where: { id: 'msg-1' }, data: { toAddressesJson: ['new@example.test'] } });
     });
+  });
+});
+
+describe('QA2 final reply approval fence', () => {
+  it('does not transmit when ADMIN approval is revoked after the earlier eligibility reads', async () => {
+    const h = harness({ row: baseRow(), actorActiveAtAttempt: false });
+    expect(await h.service.processOne('outbox-1')).toBe('cancelled');
+    expect(h.sendMock).not.toHaveBeenCalled();
+    expect(h.rows.get('outbox-1')?.attempts).toBe(0);
   });
 });
