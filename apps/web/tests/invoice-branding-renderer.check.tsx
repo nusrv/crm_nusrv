@@ -158,6 +158,19 @@ assert(!officialPersonalHtml.includes('nusrv-header'));
 assert(!render({ ...officialPersonal, finalPrintEnabled: false }).includes('OFFICIAL-1'));
 assert(!render({ ...officialPersonal, finalPrintEnabled: false }).includes('Official JoFotara QR'));
 
+// The same underlying invoice must print identically before and after manual
+// issuance, apart from the genuine official identifiers and graphical QR.
+const withoutOfficialIdentity = (html: string) => html
+  .replace(/<link\b[^>]*href="data:image\/png;base64,OFFICIALFIXTURE"[^>]*\/?>/g, '')
+  .replace(/<img\b[^>]*alt="Official JoFotara QR"[^>]*\/?>/g, '')
+  .replaceAll('OFFICIAL-1', '').replaceAll('OFFICIAL-UUID', '');
+for (const finalInvoice of [base, officialPersonal]) {
+  const printedDraft = render({ ...finalInvoice, status: 'DRAFT' });
+  assert.equal(printedDraft, withoutOfficialIdentity(render(finalInvoice)), 'Draft and final use identical document markup apart from official identity');
+  assert(!printedDraft.includes('OFFICIALFIXTURE'));
+}
+
+
 const personalVisibleDraft = render(view({
   status: 'DRAFT',
   issuerPresentationSnapshot: { ...p, issuerType: 'INDIVIDUAL' },

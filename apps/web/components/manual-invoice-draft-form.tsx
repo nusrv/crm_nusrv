@@ -172,7 +172,7 @@ export function ManualInvoiceDraftForm({
 
   if (createdId) return (
     <div className="space-y-4">
-      <Notice tone="success" message="Invoice draft created. No official invoice or payment has been recorded." />
+      <Notice tone="success" message="Invoice draft created." />
       <div className="flex flex-wrap gap-2">
         <Link className="button-primary" href={`/dashboard/invoices/${createdId}`}>Open draft for review</Link>
         <button className="button-secondary" type="button" onClick={onCancel}>Close</button>
@@ -184,10 +184,6 @@ export function ManualInvoiceDraftForm({
     <form className="form-grid" onSubmit={(event) => void submit(event)}>
       <div className="field-wide">
         <Notice message={error} />
-        <p className="muted text-sm">
-          Prepare a CRM draft from a saved subscription, a registered customer or a one-time buyer.
-          Creating a draft does not issue an official invoice, record a payment or fulfill a renewal.
-        </p>
       </div>
       <label className="field field-wide">
         <span>Invoice source</span>
@@ -206,7 +202,7 @@ export function ManualInvoiceDraftForm({
         }}>
           {issuers.length === 0 && <option value="">No active issuers available</option>}
           {issuers.map((issuer) => <option key={issuer.id} value={issuer.id}>
-            {issuer.legalName || issuer.name}{issuer.issuerType === 'INDIVIDUAL' ? ' (Individual — draft only)' : ''}
+            {issuer.legalName || issuer.name}{issuer.issuerType === 'INDIVIDUAL' ? ' (Individual)' : ''}
           </option>)}
         </select>
       </label>}
@@ -230,8 +226,7 @@ export function ManualInvoiceDraftForm({
         {query && sourceResult?.query === query && <Notice message={sourceResult.error ?? ''} />}
         {query && sourceResult?.query === query && !sourceResult.error && sourceOptions.length === 0 &&
           <p className="muted text-sm">No eligible results. Try another search.</p>}
-        {mode === 'REGISTERED' && <p className="muted text-sm">Customer details are filled automatically.</p>}
-        {mode === 'SUBSCRIPTION' && <p className="muted text-sm">The saved service period and price will populate the draft. To invoice a specific accepted renewal, use its renewal case instead.</p>}
+        {mode === 'SUBSCRIPTION' && <p className="muted text-sm">For an accepted renewal, create the invoice from its renewal case.</p>}
       </div>}
       {mode === 'ONE_TIME' && <>
       <label className="field">
@@ -288,10 +283,6 @@ export function ManualInvoiceDraftForm({
         <span>Unit price</span>
         <input name="unitPrice" defaultValue="0.000" inputMode="decimal" required />
       </label>
-      <p className="field-wide muted text-sm">
-        Additional invoice lines and tax categorization can be entered in the draft editor
-        after creation. The legal issuer details are snapshotted on creation. Individual issuer officialization remains unavailable until its template is approved.
-      </p>
       </>}
       <div className="field-wide flex flex-wrap gap-2">
         <button className="button-primary" type="submit" disabled={busy || !eligibleInvoiceSource(mode, issuerId, selected)}>

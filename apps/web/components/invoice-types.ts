@@ -22,6 +22,7 @@ export interface InvoiceView {
   revision?: number;
   customerId: string | null;
   billingEntityId: string;
+  billingEntityLiveId?: string | null;
   sourceSubscriptionId: string | null;
   sourceRenewalCaseId?: string | null;
   status: 'DRAFT' | 'READY_FOR_FAWTARA' | 'FAWTARA_ACCEPTED' | 'FAWTARA_REJECTED' | 'CANCELLED';

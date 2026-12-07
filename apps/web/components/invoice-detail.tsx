@@ -126,7 +126,8 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
       const result = await apiRequest<InvoicePreflightResult>(`/invoices/${invoiceId}/preflight`, {
         method: 'POST',
       });
-      setPreflight(result);
+      setPreflight(result.valid ? null : result);
+      if (result.valid) setMessage('Invoice details checked.');
       return result;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to check invoice.');
@@ -195,7 +196,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
   async function markReady() {
     const result = await validate();
     if (!result?.valid) {
-      setError('Review the missing invoice details below.');
+      if (result) setError('Review the missing invoice details below.');
       return;
     }
     await run(
@@ -291,9 +292,6 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
       </div>
 
       <div className="panel no-print mb-6">
-        {invoice.officializationProvenance && (
-          <p>Officialization: {invoice.officializationProvenance}</p>
-        )}
         {admin && <button className="button-secondary danger" type="button" disabled={deleting} onClick={() => void deleteInvoice()}>
           {deleting ? 'Deleting…' : 'Delete invoice'}
         </button>}
@@ -302,7 +300,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
             className="button-secondary"
             onClick={() => {
               const reason = window.prompt(
-                'Review draft and official discrepancies. Enter reconciliation explanation. The final document will explicitly disclose both values.',
+                'Enter the reason for the difference between recorded line amounts and official totals.',
               );
               if (
                 reason?.trim() &&
@@ -323,10 +321,13 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
         )}
         {invoice.officialValueDiscrepancies.map((d) => (
           <p key={d.field}>
-            {d.field}: CRM {d.crm}; official {d.official}
+            {d.field}: recorded {d.crm}; official {d.official}
           </p>
         ))}
       </div>
+      {admin && ['DRAFT', 'READY_FOR_FAWTARA'].includes(invoice.status) && invoice.billingEntityLiveId === null && (
+        <Notice message="This invoice’s issuer was removed. You can view, print or delete it, but a new invoice is needed for official issuance." />
+      )}
       {admin && invoice.status === 'DRAFT' && (
         <section className="panel no-print mb-6">
           <h3 className="text-xl font-semibold">Edit invoice</h3>
@@ -348,12 +349,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
                   defaultValue={invoice.issuerBankDetailsSnapshot || ''}
                 />
               </label>
-            ) : (
-              <p className="field-wide">
-                Issuer bank/contact values were snapshotted at creation. Use print checkboxes to
-                show/hide them; master edits affect future invoices only.
-              </p>
-            )}
+            ) : null}
 
             <Field
               label="Invoice date"
@@ -477,10 +473,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
                 )}
               </div>
             ))}
-            <p className="field-wide muted text-xs">
-              Tax category and rate are deliberately blank on creation. Verify the applicable
-              treatment; the CRM never assumes 0%.
-            </p>
+            <p className="field-wide muted text-xs">Enter the applicable tax category and rate for each line.</p>
             <div className="field-wide flex gap-3">
               <button className="button-primary" type="submit">
                 Save and recalculate
@@ -488,7 +481,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
               <button className="button-secondary" onClick={() => void validate()} type="button">
                 Check invoice
               </button>
-              <button className="button-secondary" onClick={() => void markReady()} type="button">
+              <button className="button-secondary" disabled={invoice.billingEntityLiveId === null} onClick={() => void markReady()} type="button">
                 Ready to Record Official Invoice
               </button>
             </div>
@@ -510,13 +503,9 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
           </div>
         ))}
       </details>}
-      {admin && invoice.status === 'READY_FOR_FAWTARA' && !invoice.submissionPending && (
+      {admin && invoice.status === 'READY_FOR_FAWTARA' && invoice.billingEntityLiveId !== null && !invoice.submissionPending && (
         <section className="panel no-print mb-6">
           <h3 className="text-xl font-semibold">تثبيت الفاتورة الرسمية / Officialize Invoice</h3>
-          <p className="muted mt-1 text-sm">
-            Issue/finalize this invoice outside the CRM, then record the official result here. This
-            action makes accepted values authoritative and locks the invoice.
-          </p>
           <form className="form-grid mt-5" onSubmit={(event) => void recordResult(event)}>
             <label className="field">
               <span>Official status</span>
@@ -562,6 +551,10 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
                 <span>QR payload (optional)</span>
                 <textarea name="qrPayload" rows={3} />
               </label>
+              <label className="field">
+                <span>Note (optional)</span>
+                <textarea name="note" rows={2} />
+              </label>
             </details>
             <label className="field field-wide">
               <span>Official QR image (PNG/JPEG/WebP, max 40 KB)</span>
@@ -572,10 +565,6 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
                 type="file"
               />
               {qrImageDataUrl && <small className="text-green-700">QR image loaded.</small>}
-            </label>
-            <label className="field field-wide">
-              <span>Operator note</span>
-              <textarea name="note" rows={2} />
             </label>
             <div className="field-wide flex gap-3">
               <button className="button-primary" type="submit">
@@ -595,7 +584,8 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
               </button>
             </div>
           </form>
-          <div className="mt-6 border-t border-[var(--line)] pt-4">
+          <details className="mt-6 border-t border-[var(--line)] pt-4">
+            <summary>Record rejection (if applicable)</summary>
             <label className="field">
               <span>Record JoFotara rejection/message</span>
               <textarea
@@ -621,7 +611,7 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
             >
               Record rejection
             </button>
-          </div>
+          </details>
         </section>
       )}
 
@@ -658,23 +648,12 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
 function PreflightPanel({ result }: { result: InvoicePreflightResult }) {
   return (
     <section className="panel no-print mb-6">
-      <div className="flex items-center justify-between">
-        <h3 className="text-xl font-semibold">Invoice checks</h3>
-        <strong className={result.valid ? 'text-green-700' : 'text-red-700'}>
-          {result.valid ? 'PASS' : 'BLOCKED'}
-        </strong>
-      </div>
-      <div className="mt-4 space-y-2">
+      <h3 className="text-xl font-semibold">Missing invoice details</h3>
+      <ul className="mt-3 space-y-2">
         {result.checks.filter((check) => check.status === 'FAIL').map((check) => (
-          <div className="rounded-lg border border-[var(--line)] p-3 text-sm" key={check.code}>
-            <strong className={check.status === 'PASS' ? 'text-green-700' : 'text-red-700'}>
-              {check.status}
-            </strong>{' '}
-            · {check.label}
-            <p className="muted mt-1">{check.message}</p>
-          </div>
+          <li key={check.code} className="text-sm">{check.message}</li>
         ))}
-      </div>
+      </ul>
     </section>
   );
 }

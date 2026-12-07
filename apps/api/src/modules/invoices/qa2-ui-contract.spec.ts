@@ -34,12 +34,23 @@ describe('QA2 operational UI contracts', () => {
       expect(source).toContain('Delete');
     }
   });
-  it('reserves personal-invoice QR space without draft markers or an artificial QR', () => {
+  it('reserves QR space in both invoice layouts without draft markers or an artificial QR', () => {
     const source = component('invoice-renderer.tsx');
     const styles = readFileSync(join(process.cwd(), '..', 'web', 'app', 'globals.css'), 'utf8');
     expect(source).toContain('<div className="personal-invoice-qr">');
     expect(styles).toMatch(/\.personal-invoice-qr\s*\{[^}]*min-height:\s*34mm/);
+    expect(styles).toMatch(/\.nusrv-buyer\s*\{[^}]*padding-top:\s*40mm/);
+    expect(styles).toMatch(/\.nusrv-qr\s*\{[^}]*position:\s*absolute/);
+    expect(source).not.toContain('original CRM draft');
     expect(styles).not.toContain('.invoice-draft-banner');
+  });
+  it('does not imply individual invoice issuance is unavailable or expose ineffective print options', () => {
+    const create = component('manual-invoice-draft-form.tsx');
+    expect(create).not.toContain('Individual — draft only');
+    expect(create).not.toContain('Individual issuer officialization remains unavailable');
+    const editor = component('invoice-visibility-editor.tsx');
+    expect(editor).toContain('Optional printed fields');
+    expect(editor).toContain('INVOICE_VISIBILITY_KEYS.filter');
   });
   it('exposes deletion of individual import rows and renewal settings without development job identifiers', () => {
     expect(component('legacy-import-manager.tsx')).toContain('/legacy-import/rows/${row.id}');

@@ -2,6 +2,8 @@ import { jest } from '@jest/globals';
 import { MailOutboundService } from './mail-outbound.service';
 import { OperatorReplyOutboundService } from '../communications/operator-reply-outbound.service';
 
+const MAILBOX = { id: 'mail-1', billingEntityId: 'issuer-1', scopeKey: 'BILLING_ENTITY:issuer-1',
+  enabled: true, outboundSendEnabled: true, fromAddress: 'billing@example.test', fromName: 'Billing' };
 const LEASE = new Date('2026-11-23T12:00:00.000Z');
 const EVIDENCE = {
   messageId: '<outbound@example.test>',
@@ -16,6 +18,7 @@ function attemptRow(resendOfId: string | null) {
     customerId: 'customer-1',
     subscriptionId: 'subscription-1',
     customer: { billingEntityId: 'issuer-1' },
+    thread: { customerId: 'customer-1' },
     renewalCase: { dueDate: new Date('2026-11-30T00:00:00.000Z') },
     purpose: 'REMINDER',
     caseRevision: null,
@@ -28,6 +31,7 @@ type WorkerAttempt = {
     lease: Date,
     evidence: typeof EVIDENCE,
     row: ReturnType<typeof attemptRow>,
+    mailbox: typeof MAILBOX,
   ): Promise<string | null>;
 };
 
@@ -42,6 +46,14 @@ function harness(prototype: object, table: 'communicationOutbox' | 'operatorRepl
     return Promise.resolve({ count: 1 });
   });
   const queryRaw = jest.fn((sql: TemplateStringsArray) => {
+    if (sql.join('?').includes('FROM mail_configurations')) {
+      calls.push('lock-mailbox');
+      return Promise.resolve([{ id: 'mail-1' }]);
+    }
+    if (sql.join('?').includes('FROM customers WHERE')) {
+      calls.push('lock-customer-issuer');
+      return Promise.resolve([{ id: 'customer-1' }]);
+    }
     if (sql.join('?').includes('FROM subscriptions s')) {
       calls.push('lock-current-cycle');
       return Promise.resolve([{ id: 'subscription-1' }]);
@@ -55,6 +67,7 @@ function harness(prototype: object, table: 'communicationOutbox' | 'operatorRepl
   });
   const tx = {
     $queryRaw: queryRaw,
+    mailConfiguration: { findUnique: jest.fn(() => { calls.push('verify-mailbox'); return Promise.resolve(MAILBOX); }) },
     auditEvent: { findMany },
     communicationOutbox: { updateMany },
     operatorReplyOutbox: { updateMany },
@@ -74,9 +87,9 @@ describe.each([
 ] as const)('P1 late-acceptance resend barrier — %s', (_label, prototype, table) => {
   it('does not mark a new SMTP attempt if the original was accepted before the attempt boundary', async () => {
     const h = harness(prototype, table, true);
-    const result = await h.service.markAttempt('resend-1', LEASE, EVIDENCE, attemptRow('original-1'));
+    const result = await h.service.markAttempt('resend-1', LEASE, EVIDENCE, attemptRow('original-1'), MAILBOX);
     expect(result).toBeNull();
-    const cycleLock = table === 'communicationOutbox' ? ['lock-current-cycle'] : [];
+    const cycleLock = ['lock-mailbox', 'verify-mailbox', table === 'communicationOutbox' ? 'lock-current-cycle' : 'lock-customer-issuer'];
     expect(h.calls).toEqual([...cycleLock, 'lock-original', 'check-original-evidence', 'cancel-superseded', 'audit-cancellation']);
     expect(h.updateMany).toHaveBeenCalledTimes(1);
     expect(h.record).toHaveBeenCalledTimes(1);
@@ -85,9 +98,9 @@ describe.each([
 
   it('locks the original before starting an explicitly authorized resend with no acceptance evidence', async () => {
     const h = harness(prototype, table, false);
-    const result = await h.service.markAttempt('resend-1', LEASE, EVIDENCE, attemptRow('original-1'));
+    const result = await h.service.markAttempt('resend-1', LEASE, EVIDENCE, attemptRow('original-1'), MAILBOX);
     expect(result).toMatch(/^[a-f0-9-]{36}$/i);
-    const cycleLock = table === 'communicationOutbox' ? ['lock-current-cycle'] : [];
+    const cycleLock = ['lock-mailbox', 'verify-mailbox', table === 'communicationOutbox' ? 'lock-current-cycle' : 'lock-customer-issuer'];
     expect(h.calls).toEqual([...cycleLock, 'lock-original', 'check-original-evidence', 'reserve-attempt', 'audit-attempt']);
     expect(h.updateMany).toHaveBeenCalledTimes(1);
     expect(h.record).toHaveBeenCalledTimes(1);
@@ -95,11 +108,11 @@ describe.each([
 
   it('does not unnecessarily lock or inspect another outbox for an ordinary first send', async () => {
     const h = harness(prototype, table, true);
-    const result = await h.service.markAttempt('ordinary-1', LEASE, EVIDENCE, attemptRow(null));
+    const result = await h.service.markAttempt('ordinary-1', LEASE, EVIDENCE, attemptRow(null), MAILBOX);
     expect(result).toMatch(/^[a-f0-9-]{36}$/i);
-    const cycleLock = table === 'communicationOutbox' ? ['lock-current-cycle'] : [];
+    const cycleLock = ['lock-mailbox', 'verify-mailbox', table === 'communicationOutbox' ? 'lock-current-cycle' : 'lock-customer-issuer'];
     expect(h.calls).toEqual([...cycleLock, 'reserve-attempt', 'audit-attempt']);
-    expect(h.queryRaw).toHaveBeenCalledTimes(cycleLock.length);
+    expect(h.queryRaw).toHaveBeenCalledTimes(cycleLock.length - 1);
     expect(h.findMany).not.toHaveBeenCalled();
   });
 });

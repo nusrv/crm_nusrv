@@ -152,14 +152,11 @@ export function InvoiceRenderer({ invoice }: { invoice: InvoiceView }) {
       )}
       {discrepancy && (
         <div className="nusrv-reconciliation">
-          <strong>Reconciled official values</strong>
-          <p>
-            The line amounts below preserve the original CRM draft. The official totals differ as
-            recorded here:
-          </p>
+          <strong>Official invoice totals</strong>
+          <p>The recorded line amounts and official totals differ:</p>
           {invoice.officialValueDiscrepancies.map((d) => (
             <p key={d.field}>
-              {d.field}: draft {d.crm}; official {d.official}
+              {d.field}: recorded {d.crm}; official {d.official}
             </p>
           ))}
         </div>

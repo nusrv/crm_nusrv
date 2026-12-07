@@ -26,34 +26,27 @@ const labels: Record<string, string> = {
 export function InvoiceVisibilityEditor({
   value,
   onChange,
-  official = false,
   readOnly = false,
 }: {
   value: InvoiceVisibility;
   onChange: (v: InvoiceVisibility) => void;
-  official?: boolean;
   readOnly?: boolean;
 }) {
-  const shown = effectiveInvoiceVisibility(value, official);
+  // Both printable drafts and final invoices use the same required identity fields.
+  const shown = effectiveInvoiceVisibility(value, true);
   return (
     <fieldset className="branding-visibility">
-      <legend>Print visibility</legend>
-      <p>
-        Presentation only. Required JoFotara data is always retained. Seller name, address and
-        identifier are enforced on official invoices.
-      </p>
-      {INVOICE_VISIBILITY_KEYS.map((k) => {
-        const required = (OFFICIAL_PRINT_REQUIRED as readonly string[]).includes(k);
+      <legend>Optional printed fields</legend>
+      {INVOICE_VISIBILITY_KEYS.filter(k => !(OFFICIAL_PRINT_REQUIRED as readonly string[]).includes(k)).map((k) => {
         return (
           <label key={k}>
             <input
               type="checkbox"
               checked={shown[k]}
-              disabled={readOnly || (official && required)}
+              disabled={readOnly}
               onChange={(e) => onChange({ ...value, [k]: e.target.checked })}
             />
             {labels[k]}
-            {required && <small> Required for official invoice</small>}
           </label>
         );
       })}

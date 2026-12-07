@@ -142,11 +142,7 @@ export function InvoiceBrandingEditor({
   return (
     <section className="panel">
       <h2>Invoice issuer and presentation</h2>
-      <p>
-        Legal identity belongs to this Billing Entity. Defaults apply only when creating new
-        invoices. Personal invoices use a customer assigned to the personal Billing Entity and an
-        ACTIVE subscription.
-      </p>
+      <p className="muted text-sm">Changes apply to new invoices only.</p>
       <p role="alert">{error}</p>
       <p>{message}</p>
       {admin && BRANDING_PRESETS[value.code] && (
@@ -156,7 +152,7 @@ export function InvoiceBrandingEditor({
           onClick={() => void preset()}
           disabled={busy}
         >
-          Load approved issuer reference for review
+          Load issuer defaults
         </button>
       )}
       <form onSubmit={save} className="form-grid">
@@ -252,7 +248,7 @@ export function InvoiceBrandingEditor({
                 type="button"
                 onClick={() => setValue({ ...value, logoAssetId: null, logoDataUrl: null })}
               >
-                Remove current logo from profile
+                Remove logo
               </button>
             </>
           )}
@@ -266,7 +262,7 @@ export function InvoiceBrandingEditor({
         </div>
         {admin && (
           <button className="button-primary" disabled={busy} type="submit">
-            Save issuer profile
+            Save issuer settings
           </button>
         )}
       </form>
