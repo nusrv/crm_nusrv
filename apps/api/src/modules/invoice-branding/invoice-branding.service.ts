@@ -72,6 +72,7 @@ export class InvoiceBrandingService {
     const bytes = validateLogo(file),
       sha256 = createHash('sha256').update(bytes).digest('hex');
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM billing_entities WHERE id = ${billingEntityId} FOR UPDATE`;
       if (!(await tx.billingEntity.findUnique({ where: { id: billingEntityId } })))
         throw new NotFoundException('Billing Entity not found.');
       const asset = await tx.invoiceBrandingAsset.upsert({
