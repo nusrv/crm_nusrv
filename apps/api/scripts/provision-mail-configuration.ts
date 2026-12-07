@@ -1,3 +1,5 @@
+import type { MailConfiguration, Prisma, PrismaClient } from '../src/generated/prisma/client';
+import { hasMailboxConflict, sameMailboxIdentity } from '../src/modules/mail/mailbox-issuer-policy';
 import type { BasicSmtpCredentials, SmtpCredentials } from '../src/modules/mail/smtp-credentials';
 import type { MicrosoftOAuth2Credentials } from '../src/modules/mail/microsoft-oauth-credentials';
 
@@ -20,6 +22,35 @@ export interface MailConfigurationUpsertClient {
       update: Record<string, unknown>;
     }): Promise<unknown>;
   };
+}
+
+/** Production CLI adapter. The pure environment parser stays mockable, but
+ * real writes must share the ADMIN/mailbox lock and identity policy with Settings.
+ * Never silently replace an existing mailbox's physical identity or enable sends. */
+export function guardedMailProvisioningClient(prisma: Pick<PrismaClient, '$transaction'>): MailConfigurationUpsertClient {
+  return { mailConfiguration: { upsert: args => prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
+    const issuerId = args.create.billingEntityId;
+    if (typeof issuerId === 'string') {
+      await tx.$queryRaw`SELECT id FROM billing_entities WHERE id = ${issuerId} FOR UPDATE`;
+      if (!(await tx.billingEntity.findFirst({ where: { id: issuerId, active: true }, select: { id: true } })))
+        throw new Error('Select an active billing entity.');
+    }
+    await tx.$queryRaw`SELECT id FROM mail_configurations WHERE scope_key = ${args.where.scopeKey} FOR UPDATE`;
+    const existing = await tx.mailConfiguration.findUnique({ where: args.where });
+    if (existing && !sameMailboxIdentity(existing, { ...existing, ...args.update } as MailConfiguration))
+      throw new Error('Use CRM Settings to change mailbox identity. CLI may only rotate credentials for the same identity.');
+    const record = await tx.mailConfiguration.upsert({
+      where: args.where,
+      create: { ...args.create, inboundSyncEnabled: false, outboundSendEnabled: false } as Prisma.MailConfigurationUncheckedCreateInput,
+      update: args.update as Prisma.MailConfigurationUncheckedUpdateInput,
+    });
+    if (await hasMailboxConflict(tx, record)) throw new Error('Mailbox conflicts with an existing operational mailbox.');
+    // No credential/ciphertext or raw environment values in audit.
+    await tx.auditEvent.create({ data: { actorType: 'SYSTEM', eventKey: 'settings.mail.cli_provisioned',
+      subjectType: 'MailConfiguration', subjectId: record.id, metadata: { scopeKey: record.scopeKey, existing: Boolean(existing) } } });
+    return record;
+  }, { isolationLevel: 'ReadCommitted' }) } };
 }
 
 export interface MailProvisioningDeps {
