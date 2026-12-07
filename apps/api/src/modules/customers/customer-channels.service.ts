@@ -41,6 +41,7 @@ export class CustomerChannelsService {
     context: MutationContext,
   ) {
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
       const customer = await tx.customer.findUnique({ where: { id: customerId } });
       if (!customer) throw new NotFoundException('Customer not found.');
       if (input.primary) {
@@ -82,11 +83,10 @@ export class CustomerChannelsService {
     input: UpdateCustomerEmailAddressDto,
     context: MutationContext,
   ) {
-    const oldState = await this.prisma.customerEmailAddress.findFirst({
-      where: { id: emailId, customerId },
-    });
-    if (!oldState) throw new NotFoundException('Customer email address not found.');
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
+      const oldState = await tx.customerEmailAddress.findFirst({ where: { id: emailId, customerId } });
+      if (!oldState) throw new NotFoundException('Customer email address not found.');
       if (input.primary) {
         await tx.customerEmailAddress.updateMany({
           where: { customerId, primary: true, id: { not: emailId } },
@@ -126,6 +126,7 @@ export class CustomerChannelsService {
   ) {
     this.validatePhone(input.phoneNumber, input.countryCallingCode);
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
       const customer = await tx.customer.findUnique({ where: { id: customerId } });
       if (!customer) throw new NotFoundException('Customer not found.');
       if (input.primary) {
@@ -163,15 +164,14 @@ export class CustomerChannelsService {
     input: UpdateCustomerPhoneNumberDto,
     context: MutationContext,
   ) {
-    const oldState = await this.prisma.customerPhoneNumber.findFirst({
-      where: { id: phoneId, customerId },
-    });
-    if (!oldState) throw new NotFoundException('Customer phone number not found.');
-    this.validatePhone(
-      input.phoneNumber ?? oldState.phoneNumber,
-      input.countryCallingCode ?? oldState.countryCallingCode,
-    );
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
+      const oldState = await tx.customerPhoneNumber.findFirst({ where: { id: phoneId, customerId } });
+      if (!oldState) throw new NotFoundException('Customer phone number not found.');
+      this.validatePhone(
+        input.phoneNumber ?? oldState.phoneNumber,
+        input.countryCallingCode ?? oldState.countryCallingCode,
+      );
       if (input.primary) {
         await tx.customerPhoneNumber.updateMany({
           where: { customerId, primary: true, id: { not: phoneId } },
