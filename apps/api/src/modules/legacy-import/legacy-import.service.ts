@@ -673,7 +673,7 @@ export class LegacyImportService {
         metadata: { detachedSubscriptionLinks: links.count }, ipAddress: context.ipAddress,
       }, tx);
       return { id, deleted: true };
-    });
+    }, { isolationLevel: 'ReadCommitted' });
   }
 
   private async refreshExistingBatchDates(
@@ -689,6 +689,10 @@ export class LegacyImportService {
     );
 
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
+      await requireCurrentOperator(tx, context.actorId);
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM legacy_import_batches WHERE id = ${batch.id} FOR UPDATE`;
+      if (!locked.length) throw new NotFoundException('Import batch not found.');
       const untouchedRows = await tx.legacyImportRow.findMany({
         where: {
           batchId: batch.id,
@@ -771,7 +775,7 @@ export class LegacyImportService {
         tx,
       );
       return refreshedRows;
-    });
+    }, { isolationLevel: 'ReadCommitted' });
   }
 
   async listBatches(query: ImportBatchListQueryDto) {
@@ -881,6 +885,9 @@ export class LegacyImportService {
 
   async reviewRow(id: string, input: ReviewLegacyRowDto, context: MutationContext) {
     return this.prisma.$transaction(async (tx) => {
+      // Issuer retirement also starts with the ADMIN role lock. Acquire it
+      // explicitly before the batch; do not depend on join optimizer lock order.
+      await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
       await requireCurrentOperator(tx, context.actorId);
       await this.lockImportBatchForRow(tx, id);
       const oldState = await tx.legacyImportRow.findUnique({
@@ -951,6 +958,9 @@ export class LegacyImportService {
 
   async approveRow(id: string, context: MutationContext) {
     return this.prisma.$transaction(async (tx) => {
+      // Issuer retirement also starts with the ADMIN role lock. Acquire it
+      // explicitly before the batch; do not depend on join optimizer lock order.
+      await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
       await requireCurrentOperator(tx, context.actorId);
       await this.lockImportBatchForRow(tx, id);
       const row = await tx.legacyImportRow.findUnique({
