@@ -162,10 +162,10 @@ export function ServicePackagesManager() {
               <select defaultValue={editing?.serviceTypeId ?? ''} name="serviceTypeId" required={!editing || Boolean(editing.serviceTypeId)}>
                 <option value="">{editing && !editing.serviceTypeId ? editing.serviceTypeNameSnapshot ?? "Historical service type" : "Select…"}</option>
                 {types
-                  .filter((type) => type.active)
+                  .filter((type) => type.active || type.id === editing?.serviceTypeId)
                   .map((type) => (
                     <option key={type.id} value={type.id}>
-                      {type.name}
+                      {type.name}{type.active ? '' : ' (Inactive)'}
                     </option>
                   ))}
               </select>
