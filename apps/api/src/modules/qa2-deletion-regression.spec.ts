@@ -242,7 +242,7 @@ describe('QA2 expanded ADMIN local deletion', () => {
       communicationOutbox: { updateMany: result(1) }, operatorReplyOutbox: { updateMany: result(1) },
       communicationThread: { updateMany: result(2) }, emailMessage: { updateMany: result(5) },
       mailEvidenceFolderCheckpoint: { updateMany: result(1) }, mailProviderEvidenceBinding: { updateMany: result(1) },
-      mailDsnFollowUp: { updateMany: result(1) }, mailDsnReview: { updateMany: result(1) },
+      mailDsnFollowUp: { updateMany: result(1) }, mailDsnReview: { count: query(1) },
       integrationHealthEvent: { deleteMany: result() },
     };
     const { audit, prisma } = harness(tx);
