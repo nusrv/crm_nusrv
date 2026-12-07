@@ -21,6 +21,19 @@ describe('QA2 operational UI contracts', () => {
     expect(component('renewal-cases-manager.tsx')).toContain('Prepare Reminder');
     expect(component('renewal-case-detail.tsx')).toContain('Mark Renewal Fulfilled');
   });
+  it('keeps manual invoice readiness free of the standalone preflight step', () => {
+    const detail = component('invoice-detail.tsx');
+    expect(detail).not.toContain('Check invoice');
+    expect(detail).not.toContain('PreflightPanel');
+    expect(detail).not.toContain('Review the missing invoice details below.');
+    expect(detail).not.toContain('Official invoice profile');
+  });
+  it('permits unrelated edits to historical packages without forcing a service type change', () => {
+    const source = component('service-packages-manager.tsx');
+    expect(source).toContain('type.active || type.id === editing?.serviceTypeId');
+    expect(source).toContain("value('serviceTypeId') !== (editing.serviceTypeId ?? '')");
+    expect(source).toContain('required={!editing || Boolean(editing.serviceTypeId)}');
+  });
   it('exposes delete actions for invoices and payment receipts without cancellation reason prompts', () => {
     expect(component('invoices-manager.tsx')).toContain("method: 'DELETE'");
     expect(component('invoice-detail.tsx')).not.toContain('Mandatory cancellation reason');
