@@ -86,7 +86,10 @@ describe('CustomerEmailResolutionService', () => {
     expect(result).toEqual({ email: 'tx@example.test', source: 'NORMALIZED_PRIMARY' });
     expect(prisma.customerEmailAddress.findFirst).not.toHaveBeenCalled();
     expect(tx.customerEmailAddress.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { customerId: 'customer-id', primary: true, active: true } }),
+      expect.objectContaining({ where: {
+        customerId: 'customer-id', primary: true, active: true,
+        OR: [{ contactId: null }, { contact: { customerId: 'customer-id', active: true } }],
+      } }),
     );
   });
 });
