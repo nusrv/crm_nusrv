@@ -2,6 +2,7 @@ import { deleteLockedOutboxRows, isDeletedOutboxRequest, type LockedOutboxRow } 
 import { summarizeSmtpEvidence } from '../mail/smtp-evidence-summary';
 import { outboundMailboxEvidence } from '../mail/outbound-mailbox-evidence';
 import { randomUUID, createHash } from 'node:crypto';
+import { requireCurrentOperator } from '../../identity/current-operator';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { AuditService } from '../../audit/audit.service';
@@ -102,6 +103,7 @@ export class ManualRenewalService {
     const ccAddresses = canonicalCcAddresses(input.ccAddresses, input.recipient);
     const key = `manual-renewal:${actorId}:${input.idempotencyKey}`;
     return this.prisma.$transaction(async (tx) => {
+      await requireCurrentOperator(tx, actorId);
       const existing = await tx.communicationOutbox.findUnique({ where: { idempotencyKey: key } });
       if (existing) {
         if (existing.renewalCaseId !== id || existing.recipient !== input.recipient ||
@@ -117,7 +119,7 @@ export class ManualRenewalService {
       if (!row) throw new NotFoundException('Renewal case not found.');
       requireSendEligibility(row, input.purpose);
       requireCurrentCycle(row);
-      await this.lockCurrentCycle(tx, row.subscriptionId, row.dueDate);
+      await this.lockCurrentCycle(tx, row);
       if (row.communicationRevision !== input.expectedRevision) throw new ConflictException('Renewal changed since the draft was prepared. Refresh and prepare a new message.');
       if (row.subscription.status !== 'ACTIVE' || row.subscription.customer.status !== 'ACTIVE') throw new ConflictException('The subscription and customer must be active to send a renewal message.');
       if (row.subscription.customer.billingEntityLiveId === null) throw new ConflictException('Assign an active issuer before sending a renewal message.');
@@ -128,7 +130,7 @@ export class ManualRenewalService {
       const revision = await this.reserveCase(tx, row, input.purpose);
       return this.queue(tx, { caseId: id, subscriptionId: row.subscriptionId, customerId: row.subscription.customerId,
         recipient, ccAddresses, actorId, key, purpose: input.purpose, revision, subject: input.subject, body: input.body });
-    });
+    }, { isolationLevel: 'ReadCommitted' });
   }
 
   async review(id: string, pending: boolean, actorId: string, input?: unknown) {
@@ -161,6 +163,7 @@ export class ManualRenewalService {
     if (!parsed.success) throw new BadRequestException('Acknowledge the risk of duplicate delivery before resending.');
     const key = `manual-renewal-resend:${actorId}:${parsed.data.idempotencyKey}`;
     return this.prisma.$transaction(async (tx) => {
+      await requireCurrentOperator(tx, actorId);
       const existing = await tx.communicationOutbox.findUnique({ where: { idempotencyKey: key } });
       if (existing) {
         if (existing.renewalCaseId !== id || existing.resendOfId !== outboxId)
@@ -184,9 +187,17 @@ export class ManualRenewalService {
       const purpose = original.purpose === 'CLARIFICATION' ? 'CLARIFICATION' : 'REMINDER';
       requireSendEligibility(row, purpose);
       requireCurrentCycle(row);
-      await this.lockCurrentCycle(tx, row.subscriptionId, row.dueDate);
+      await this.lockCurrentCycle(tx, row);
       if ((purpose === 'CLARIFICATION' || original.caseRevision !== null) && row.communicationRevision !== original.caseRevision)
         throw new ConflictException('This message has been superseded. Prepare a new message after review.');
+      await tx.$queryRaw`SELECT id FROM communication_outbox WHERE id = ${outboxId} FOR UPDATE`;
+      const current = await tx.communicationOutbox.findFirst({ where: { id: outboxId, renewalCaseId: id } });
+      if (!current || current.status !== 'FAILED' || !current.smtpUncertain ||
+          current.recipient !== original.recipient || current.customerId !== original.customerId ||
+          current.subscriptionId !== original.subscriptionId ||
+          await hasRecordedSmtpAcceptance(tx, 'CommunicationOutbox', outboxId) ||
+          await tx.communicationOutbox.findUnique({ where: { resendOfId: outboxId } }))
+        throw new ConflictException('This message is not eligible for an authorized resend.');
       const recipient = await this.validateRecipient(tx, original.customerId, original.recipientContactId, original.recipient);
       const ccAddresses = storedCcAddresses(original.ccAddressesJson, original.recipient);
       if (!ccAddresses) throw new ConflictException('Stored CC addresses require review.');
@@ -196,7 +207,7 @@ export class ManualRenewalService {
         caseId: id, subscriptionId: row.subscriptionId, customerId: original.customerId,
         recipient, ccAddresses, actorId, key, purpose, revision, subject: original.subject, body: original.body, resendOfId: outboxId,
       });
-    });
+    }, { isolationLevel: 'ReadCommitted' });
   }
 
   async removeOutbox(id: string, outboxId: string, actorId: string) {
@@ -251,12 +262,24 @@ export class ManualRenewalService {
     });
   }
 
-  private async lockCurrentCycle(tx: Prisma.TransactionClient, subscriptionId: string, dueDate: Date) {
-    const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id
-      WHERE s.id = ${subscriptionId} AND s.renewal_date = ${dueDate}
-      AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' FOR UPDATE`;
-    if (!rows.length) throw new ConflictException('Subscription cycle changed. Refresh and prepare a new message.');
+  private async lockCurrentCycle(tx: Prisma.TransactionClient, row: Prisma.RenewalCaseGetPayload<{ include: typeof caseInclude }>) {
+    const customer = row.subscription.customer;
+    const issuerId = customer.billingEntityLiveId;
+    if (!issuerId || issuerId !== customer.billingEntityId) throw new ConflictException('Assign an active issuer before sending a renewal message.');
+    const issuers = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM billing_entities WHERE id = ${issuerId} AND active = TRUE FOR UPDATE`;
+    if (!issuers.length) throw new ConflictException('Assign an active issuer before sending a renewal message.');
+    const customers = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM customers WHERE id = ${row.subscription.customerId} AND status = 'ACTIVE'
+      AND billing_entity_live_id = ${issuerId} AND billing_entity_id = ${issuerId} FOR UPDATE`;
+    if (!customers.length) throw new ConflictException('Customer or issuer changed. Refresh and prepare a new message.');
+    const subscriptions = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM subscriptions WHERE id = ${row.subscriptionId} AND customer_id = ${row.subscription.customerId}
+      AND renewal_date = ${row.dueDate} AND status = 'ACTIVE' FOR UPDATE`;
+    if (!subscriptions.length) throw new ConflictException('Subscription cycle changed. Refresh and prepare a new message.');
+    const cases = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM renewal_cases WHERE id = ${row.id} AND subscription_id = ${row.subscriptionId}
+      AND status = ${row.status} AND communication_revision = ${row.communicationRevision} FOR UPDATE`;
+    if (!cases.length) throw new ConflictException('Renewal changed. Refresh and prepare a new message.');
   }
 
   private async validateRecipient(tx: Prisma.TransactionClient, customerId: string, contactId: string | null | undefined, email: string) {
