@@ -13,7 +13,7 @@ import { InvoiceVisibilityEditor } from './invoice-visibility-editor';
 import { useCallback, useEffect, useState } from 'react';
 import { apiRequest } from '../lib/api';
 import { InvoiceRenderer } from './invoice-renderer';
-import type { InvoiceLineView, InvoicePreflightResult, InvoiceView } from './invoice-types';
+import type { InvoiceLineView, InvoiceView } from './invoice-types';
 import { Notice } from './notice';
 import { PageHeading } from './page-heading';
 import { useControlPanel } from './app-shell';
@@ -45,7 +45,6 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
   const [deleting, setDeleting] = useState(false);
   const [invoice, setInvoice] = useState<InvoiceView | null>(null);
   const [lines, setLines] = useState<EditableLine[]>([]);
-  const [preflight, setPreflight] = useState<InvoicePreflightResult | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [visibility, setVisibility] = useState<InvoiceVisibility>(defaultInvoiceVisibility());
@@ -120,21 +119,6 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
     }
   }
 
-  async function validate() {
-    setError('');
-    try {
-      const result = await apiRequest<InvoicePreflightResult>(`/invoices/${invoiceId}/preflight`, {
-        method: 'POST',
-      });
-      setPreflight(result.valid ? null : result);
-      if (result.valid) setMessage('Invoice details checked.');
-      return result;
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to check invoice.');
-      return null;
-    }
-  }
-
   async function saveDraft(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -168,7 +152,6 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
         }),
       'Invoice saved. Totals updated.',
     );
-    setPreflight(null);
   }
 
   function updateLine(index: number, field: keyof EditableLine, value: string) {
@@ -194,11 +177,6 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
   }
 
   async function markReady() {
-    const result = await validate();
-    if (!result?.valid) {
-      if (result) setError('Review the missing invoice details below.');
-      return;
-    }
     await run(
       () => apiRequest(`/invoices/${invoiceId}/mark-ready`, { method: 'POST' }),
       'Invoice ready to record official details.',
@@ -478,9 +456,6 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
               <button className="button-primary" type="submit">
                 Save and recalculate
               </button>
-              <button className="button-secondary" onClick={() => void validate()} type="button">
-                Check invoice
-              </button>
               <button className="button-secondary" disabled={invoice.billingEntityLiveId === null} onClick={() => void markReady()} type="button">
                 Ready to Record Official Invoice
               </button>
@@ -636,25 +611,11 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
 
       {admin && invoice.status === 'FAWTARA_ACCEPTED' && typeof invoice.revision === 'number' && <div className="panel no-print mb-6"><InvoiceQrRecovery invoiceId={invoiceId} revision={invoice.revision} onChanged={load} /></div>}
       {admin && <InvoicePaymentsPanel invoiceId={invoiceId} eligible={invoice.verifiedOfficial === true} />}
-      {preflight && <PreflightPanel result={preflight} />}
 
       <div className="invoice-print-view">
         <InvoiceRenderer invoice={invoice} />
       </div>
     </div>
-  );
-}
-
-function PreflightPanel({ result }: { result: InvoicePreflightResult }) {
-  return (
-    <section className="panel no-print mb-6">
-      <h3 className="text-xl font-semibold">Missing invoice details</h3>
-      <ul className="mt-3 space-y-2">
-        {result.checks.filter((check) => check.status === 'FAIL').map((check) => (
-          <li key={check.code} className="text-sm">{check.message}</li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
