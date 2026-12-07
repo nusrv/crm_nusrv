@@ -1379,3 +1379,29 @@ describe('QA2 import batch concurrency and deleted issuer', () => {
     expect(tx.legacyImportRow.updateMany).not.toHaveBeenCalled();
   });
 });
+
+describe('QA2 import catalog retirement', () => {
+  it('rejects approval when a previously mapped service type no longer exists or is inactive', async () => {
+    const tx = {
+      $queryRaw: jest.fn((sql: TemplateStringsArray, id: string) => Promise.resolve(
+        /FROM users u|FROM legacy_import_batches|FROM billing_entities|FROM customers/.test(sql.join('')) ? [{ id, displayName: 'Operator' }] : [])),
+      legacyImportRow: {
+        findUnique: jest.fn(() => Promise.resolve({
+          id: 'row', batchId: 'batch', billingEntityId: 'issuer',
+          status: LegacyImportRowStatus.READY_FOR_APPROVAL,
+          customerResolution: LegacyCustomerResolution.ATTACH_EXISTING, candidateCustomerId: 'customer',
+          mappedSubscriptions: [{ serviceTypeId: 'retired-type', currency: 'JOD' }],
+          subscriptionLinks: [],
+        })),
+        updateMany: jest.fn(() => Promise.resolve({ count: 1 })),
+      },
+      customer: { findUnique: jest.fn(() => Promise.resolve({ id: 'customer', billingEntityLiveId: 'issuer' })) },
+      subscription: { create: jest.fn() },
+    };
+    const subscriptionCode = { next: jest.fn() };
+    const service = new LegacyImportService({ $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) } as never, {} as never, {} as never, {} as never, subscriptionCode as never);
+    await expect(service.approveRow('row', actor)).rejects.toThrow('mapped Service Type changed');
+    expect(subscriptionCode.next).not.toHaveBeenCalled();
+    expect(tx.subscription.create).not.toHaveBeenCalled();
+  });
+});
