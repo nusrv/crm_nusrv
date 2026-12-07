@@ -130,6 +130,8 @@ function subscription(status: SubscriptionStatus = SubscriptionStatus.ACTIVE) {
     currency: 'JOD',
     customer: {
       status: 'ACTIVE',
+      billingEntityId: 'entity-1',
+      billingEntityLiveId: 'entity-1',
       customerCode: 'NS0001',
       nameEn: 'Original Customer',
       nameAr: null,
@@ -187,7 +189,7 @@ function serviceWith(prisma: Record<string, unknown>, preflight = { validate: je
 }
 
 describe('InvoicesService creation', () => {
-  function harness(source = subscription()) {
+  function harness(source = subscription(), currentSource = source) {
     let persisted = invoice();
     const create = jest.fn((input: { data: Record<string, unknown> }) => {
       const data = input.data;
@@ -206,22 +208,24 @@ describe('InvoicesService creation', () => {
       return Promise.resolve(persisted);
     });
     const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'entity-1' }])),
+      subscription: { findUnique: jest.fn(() => Promise.resolve(currentSource)) },
       billingEntity: {
         update: jest.fn(() =>
-          Promise.resolve({ ...source.customer.billingEntity, lastInvoiceCounter: 1n }),
+          Promise.resolve({ ...currentSource.customer.billingEntity, lastInvoiceCounter: 1n }),
         ),
       },
       invoiceSequence: {
         upsert: jest.fn(() => Promise.resolve({ year: 2026, lastValue: 1 })),
       },
-      invoice: { create },
+      invoice: { create, findUnique: jest.fn<() => Promise<unknown>>(() => Promise.resolve(null)) },
     };
     const prisma = {
       subscription: { findUnique: jest.fn(() => Promise.resolve(source)) },
-      invoice: { findUnique: jest.fn(() => Promise.resolve(null)) },
+      invoice: tx.invoice,
       $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
     };
-    return { ...serviceWith(prisma), create, prisma, getPersisted: () => persisted };
+    return { ...serviceWith(prisma), create, prisma, tx, getPersisted: () => persisted };
   }
 
   it('creates and audits a persisted snapshot from an ACTIVE subscription', async () => {
@@ -304,6 +308,28 @@ describe('InvoicesService creation', () => {
 
     expect(getPersisted().customerNameEnSnapshot).toBe('Original Customer');
     expect(getPersisted().lines[0]?.unitPrice.toString()).toBe('100.000');
+  });
+
+  it('takes subscription price and customer snapshots from the locked current rows', async () => {
+    const current = subscription();
+    current.sellingPrice = amount('220.000');
+    current.customer.nameEn = 'Current Buyer';
+    const h = harness(subscription(), current);
+    const result = await h.service.createFromSubscription('subscription-1', context);
+    expect(h.tx.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(h.tx.$queryRaw.mock.invocationCallOrder[2]!).toBeLessThan(h.tx.subscription.findUnique.mock.invocationCallOrder[0]!);
+    expect(result.customerNameEnSnapshot).toBe('Current Buyer');
+    expect(result.lines[0]?.unitPrice).toBe('220.000');
+  });
+
+  it('rejects a concurrent issuer reassignment before allocating numbering', async () => {
+    const current = subscription();
+    current.customer.billingEntityId = 'entity-2';
+    current.customer.billingEntityLiveId = 'entity-2';
+    const h = harness(subscription(), current);
+    await expect(h.service.createFromSubscription('subscription-1', context)).rejects.toThrow('assignment changed');
+    expect(h.tx.invoiceSequence.upsert).not.toHaveBeenCalled();
+    expect(h.create).not.toHaveBeenCalled();
   });
 
   it('blocks a simultaneous DRAFT/READY invoice for the same subscription period', async () => {
