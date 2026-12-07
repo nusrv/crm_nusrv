@@ -11,7 +11,7 @@ const context: HumanSubmissionContext = {
 const input = { confirmation: 'CREATE_REAL_JOFOTARA_INVOICE' };
 describe('Human-only real submission orchestration (mock gateway)', () => {
   function harness() {
-    const i = fixture();
+    const i = Object.assign(fixture(), { billingEntityLiveId: 'entity-a' as string | null, revision: 0 });
     const c = {
       id: 'conn-a',
       billingEntityId: 'entity-a',
@@ -24,11 +24,13 @@ describe('Human-only real submission orchestration (mock gateway)', () => {
     };
     let latest: Record<string, unknown> | null = null;
     const tx = {
-      $queryRaw: jest.fn(() => Promise.resolve([])),
+      $queryRaw: jest.fn<() => Promise<Array<{ id: string }>>>(() => Promise.resolve([{ id: 'entity-a' }])),
       invoice: {
         findUnique: jest.fn(() => Promise.resolve(i)),
         updateMany: jest.fn((a: { data: Record<string, unknown> }) => {
-          Object.assign(i, a.data);
+          const { revision, ...data } = a.data;
+          Object.assign(i, data);
+          if (revision) i.revision += 1;
           return Promise.resolve({ count: 1 });
         }),
       },
@@ -113,6 +115,30 @@ describe('Human-only real submission orchestration (mock gateway)', () => {
     const h = harness();
     Object.assign(h.c, { [field]: field.endsWith('Ciphertext') ? null : false });
     await expect(h.service.submit(h.i.id, input, context)).rejects.toThrow('connection');
+    expect(h.gateway.submit).not.toHaveBeenCalled();
+  });
+  it('blocks a detached issuer without contacting the gateway', async () => {
+    const h = harness();
+    h.i.billingEntityLiveId = null;
+    await expect(h.service.submit(h.i.id, input, context)).rejects.toThrow('active legal issuer');
+    expect(h.gateway.submit).not.toHaveBeenCalled();
+  });
+  it('rejects issuer deactivation between preflight and reservation', async () => {
+    const h = harness();
+    h.tx.$queryRaw.mockResolvedValueOnce([]);
+    await expect(h.service.submit(h.i.id, input, context)).rejects.toThrow('active legal issuer');
+    expect(h.tx.fawtaraSubmission.create).not.toHaveBeenCalled();
+    expect(h.gateway.submit).not.toHaveBeenCalled();
+  });
+  it('rejects an invoice revision change after preflight starts', async () => {
+    const h = harness();
+    // Return a snapshot from the initial lookup rather than a mutable shared test object.
+    h.tx.invoice.findUnique.mockResolvedValueOnce({ ...h.i });
+    h.invoices.preflight.mockImplementationOnce(async () => {
+      h.i.revision += 1;
+      return { valid: true };
+    });
+    await expect(h.service.submit(h.i.id, input, context)).rejects.toThrow('changed during preflight');
     expect(h.gateway.submit).not.toHaveBeenCalled();
   });
   it('blocks another entity connection', async () => {
