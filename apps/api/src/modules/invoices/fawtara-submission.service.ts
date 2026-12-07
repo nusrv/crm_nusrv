@@ -68,17 +68,30 @@ export class FawtaraSubmissionService {
       throw new ForbiddenException('Only an authorized human may submit.');
     if (input.confirmation !== 'CREATE_REAL_JOFOTARA_INVOICE')
       throw new BadRequestException('Explicit real-invoice confirmation required.');
+    // Bind the preflight to the same invoice revision and issuer used for reservation.
+    const locator = await this.prisma.invoice.findUnique({
+      where: { id },
+      select: { billingEntityId: true, billingEntityLiveId: true, revision: true },
+    });
+    if (!locator) throw new NotFoundException('Invoice not found.');
+    if (!locator.billingEntityLiveId || locator.billingEntityLiveId !== locator.billingEntityId)
+      throw new BadRequestException('An active legal issuer is required.');
+    const issuerId = locator.billingEntityLiveId;
     const preflight = await this.invoices.preflight(id);
     if (!preflight.valid)
       throw new BadRequestException({ message: 'Current preflight failed.', preflight });
     const reserved = await this.prisma.$transaction(async (tx) => {
+      // Issuer-first lock order matches retirement; read current invoice only after both locks.
+      const issuers = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM billing_entities WHERE id = ${issuerId} AND active = TRUE FOR UPDATE`;
+      if (issuers.length !== 1) throw new BadRequestException('An active legal issuer is required.');
+      await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${id} FOR UPDATE`;
       const i = await tx.invoice.findUnique({
         where: { id },
         include: { lines: { orderBy: { position: 'asc' } } },
       });
       if (!i) throw new NotFoundException('Invoice not found.');
-      // Same issuer lock as connection configuration prevents a config race at reservation.
-      await tx.$queryRaw`SELECT id FROM billing_entities WHERE id = ${i.billingEntityId} FOR UPDATE`;
+      if (i.billingEntityId !== issuerId || i.billingEntityLiveId !== issuerId || i.revision !== locator.revision)
+        throw new ConflictException('Invoice or issuer changed during preflight. Reload the invoice.');
       if (i.status !== InvoiceStatus.READY_FOR_FAWTARA)
         throw new BadRequestException('Invoice must be READY_FOR_FAWTARA.');
       const latest = await tx.fawtaraSubmission.findFirst({
@@ -99,6 +112,8 @@ export class FawtaraSubmissionService {
       const selected = recovering
         ? latest!.joFotaraConnectionId
         : (input.connectionId ?? i.selectedConnectionId);
+      if (recovering && !selected)
+        throw new ConflictException('Original submission connection is unavailable. Review history.');
       const c = await tx.joFotaraConnection.findFirst({
         where: {
           billingEntityId: i.billingEntityId,
