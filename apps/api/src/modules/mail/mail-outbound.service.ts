@@ -26,7 +26,7 @@ import { MailHealthService } from './mail-health.service';
 import { hasRecordedSmtpAcceptance } from './outbound-resend-policy';
 import { generateStableMessageId } from './mail-message-id.util';
 import { sameOutboundConnection } from './mailbox-issuer-policy';
-import { lockOutboundMailbox, MailboxChangedBeforeAttemptError } from './outbound-mailbox-fence';
+import { lockDispatchOperator, lockOutboundMailbox, MailboxChangedBeforeAttemptError } from './outbound-mailbox-fence';
 import { MAIL_TRANSPORT, type MailTransport } from './mail-transport';
 import { MailThreadResolutionService } from './mail-thread-resolution.service';
 import { STALE_PROCESSING_LEASE_MS } from './mail-timing.constants';
@@ -568,6 +568,9 @@ export class MailOutboundService {
       // The final eligibility read alone is not a transactional fence. Serialize with
       // subscription/customer edits before recording the attempt, without holding locks
       // across the external SMTP operation. Changes after this boundary are in-flight.
+      if (row.audience === ReminderAudience.CUSTOMER && !(await lockDispatchOperator(tx, row.manualApprovedBy))) {
+        throw new PreAttemptEligibilityChangedError(row, 'human_approval_required');
+      }
       const mailbox = await lockOutboundMailbox(tx, expectedMailbox);
       if (mailbox === 'MISSING') throw new PreAttemptEligibilityChangedError(row, 'mailbox_removed_before_attempt');
       if (mailbox === 'CHANGED') throw new MailboxChangedBeforeAttemptError();
