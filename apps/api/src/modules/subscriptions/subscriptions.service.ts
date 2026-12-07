@@ -1,11 +1,12 @@
 import { deleteLockedOutboxRows, type LockedOutboxRow } from '../mail/local-outbox-deletion';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { addCalendarMonths } from '@cp/shared';
 import { AuditService } from '../../audit/audit.service';
 import type { MutationContext } from '../../common/mutation-context';
 import { pageMetadata } from '../../common/page-query.dto';
 import { throwMappedPrismaError } from '../../common/prisma-errors';
 import { PrismaService } from '../../database/prisma.service';
+import type { Prisma } from '../../generated/prisma/client';
 import { ActorType } from '../../generated/prisma/enums';
 import { SubscriptionCodeService } from './subscription-code.service';
 import type {
@@ -103,15 +104,12 @@ export class SubscriptionsService {
     // after-start-date check is needed the way update() needs one.
     const startDate = new Date(input.startDate);
     const renewalDate = addCalendarMonths(startDate, input.renewalIntervalMonths);
-    const servicePackage = await this.requireParents(
-      input.customerId,
-      input.serviceTypeId,
-      input.servicePackageId,
-    );
-    const currencyDefinition = await this.requireCurrency(input.currency);
     const { identifiers, ...subscriptionInput } = input;
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await this.lockCatalog(tx, input.customerId, input.serviceTypeId, input.servicePackageId, input.currency);
+        const servicePackage = await this.requireParents(tx, input.customerId, input.serviceTypeId, input.servicePackageId);
+        const currencyDefinition = await this.requireCurrency(tx, input.currency);
         const subscriptionCode = await this.subscriptionCode.next(tx, input.customerId);
         const subscription = await tx.subscription.create({
           data: {
@@ -158,7 +156,7 @@ export class SubscriptionsService {
           tx,
         );
         return this.withCurrentJod(subscription);
-      });
+      }, { isolationLevel: 'ReadCommitted' });
     } catch (error) {
       throwMappedPrismaError(error);
     }
@@ -232,47 +230,57 @@ export class SubscriptionsService {
     if ((typeChanged || (packageChanged && requestedPackage)) && !requestedType) {
       throw new BadRequestException('Select an active service type before assigning a package.');
     }
-    const servicePackage = requestedType && (typeChanged || packageChanged)
-      ? await this.requireParents(oldState.customerId, requestedType, requestedPackage ?? undefined)
-      : packageChanged ? null : oldState.servicePackage;
     const priceChanged = input.sellingPrice !== undefined || input.currency !== undefined;
-    const currencyDefinition = priceChanged
-      ? await this.requireCurrency(input.currency ?? oldState.currency)
-      : null;
+    const catalogChanged = typeChanged || (packageChanged && Boolean(requestedPackage));
     const sellingPrice = input.sellingPrice ?? oldState.sellingPrice.toString();
     const { identifiers, ...subscriptionInput } = input;
-    const data = {
-      ...subscriptionInput,
-      serviceTypeId: typeChanged ? input.serviceTypeId : undefined,
-      serviceTypeNameSnapshot: typeChanged ? null : undefined,
-      servicePackageId: packageChanged ? input.servicePackageId : undefined,
-      currency: currencyDefinition?.code ?? input.currency,
-      currencyDefinitionCode: currencyDefinition?.code,
-      exchangeRateToJod: currencyDefinition?.rateToJod,
-      sellingPriceJod: currencyDefinition?.rateToJod?.mul(sellingPrice).toDecimalPlaces(3),
-      exchangeRateEffectiveDate: currencyDefinition?.effectiveDate,
-      startDate: input.startDate ? new Date(input.startDate) : undefined,
-      renewalDate,
-      currentTermEndDate: renewalDate,
-      packageNameSnapshot: input.servicePackageId ? servicePackage?.name : undefined,
-      packageSpecificationsSnapshot: input.servicePackageId
-        ? (servicePackage?.specifications ?? undefined)
-        : undefined,
-      customPackage: input.servicePackageId
-        ? servicePackage?.kind === 'CUSTOM_TEMPLATE'
-        : undefined,
-      classificationStatus: input.servicePackageId
-        ? servicePackage?.kind === 'CUSTOM_TEMPLATE'
-          ? ('CUSTOM' as const)
-          : ('MATCHED_OFFICIAL' as const)
-        : undefined,
-      classificationEvidence: input.servicePackageId
-        ? { selectedByUser: context.actorId, packageCode: servicePackage?.code }
-        : undefined,
-      identifiers: identifiers ? { deleteMany: {}, create: identifiers } : undefined,
-    };
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await this.lockCatalog(tx, oldState.customerId,
+          catalogChanged ? requestedType ?? undefined : undefined,
+          catalogChanged ? requestedPackage ?? undefined : undefined,
+          priceChanged ? input.currency ?? oldState.currency : undefined);
+        await tx.$queryRaw`SELECT id FROM subscriptions WHERE id = ${id} FOR UPDATE`;
+        const current = await tx.subscription.findUnique({ where: { id } });
+        if (!current) throw new NotFoundException('Subscription not found.');
+        if (current.updatedAt?.getTime() !== oldState.updatedAt?.getTime() ||
+            current.customerId !== oldState.customerId || current.serviceTypeId !== oldState.serviceTypeId ||
+            current.servicePackageId !== oldState.servicePackageId || current.currency !== oldState.currency ||
+            current.currencyDefinitionCode !== oldState.currencyDefinitionCode)
+          throw new ConflictException('Subscription changed. Reload before saving.');
+        const servicePackage = catalogChanged && requestedType
+          ? await this.requireParents(tx, oldState.customerId, requestedType, requestedPackage ?? undefined)
+          : null;
+        const currencyDefinition = priceChanged
+          ? await this.requireCurrency(tx, input.currency ?? oldState.currency) : null;
+        const data = {
+          ...subscriptionInput,
+          // Protect the immutable customer binding even for internal callers bypassing DTO validation.
+          customerId: undefined,
+          serviceTypeId: typeChanged ? input.serviceTypeId : undefined,
+          serviceTypeNameSnapshot: typeChanged ? null : undefined,
+          servicePackageId: packageChanged ? input.servicePackageId : undefined,
+          currency: currencyDefinition?.code ?? input.currency,
+          currencyDefinitionCode: currencyDefinition?.code,
+          exchangeRateToJod: currencyDefinition?.rateToJod,
+          sellingPriceJod: currencyDefinition?.rateToJod?.mul(sellingPrice).toDecimalPlaces(3),
+          exchangeRateEffectiveDate: currencyDefinition?.effectiveDate,
+          startDate: input.startDate ? new Date(input.startDate) : undefined,
+          renewalDate,
+          currentTermEndDate: renewalDate,
+          packageNameSnapshot: packageChanged && servicePackage ? servicePackage.name : undefined,
+          packageSpecificationsSnapshot: packageChanged && servicePackage
+            ? (servicePackage.specifications ?? undefined) : undefined,
+          customPackage: packageChanged && servicePackage
+            ? servicePackage.kind === 'CUSTOM_TEMPLATE' : undefined,
+          classificationStatus: packageChanged && servicePackage
+            ? servicePackage.kind === 'CUSTOM_TEMPLATE'
+              ? ('CUSTOM' as const) : ('MATCHED_OFFICIAL' as const)
+            : undefined,
+          classificationEvidence: packageChanged && servicePackage
+            ? { selectedByUser: context.actorId, packageCode: servicePackage.code } : undefined,
+          identifiers: identifiers ? { deleteMany: {}, create: identifiers } : undefined,
+        };
         const subscription = await tx.subscription.update({
           where: { id },
           data,
@@ -292,7 +300,7 @@ export class SubscriptionsService {
           tx,
         );
         return this.withCurrentJod(subscription);
-      });
+      }, { isolationLevel: 'ReadCommitted' });
     } catch (error) {
       throwMappedPrismaError(error);
     }
@@ -384,8 +392,15 @@ export class SubscriptionsService {
     };
   }
 
-  private async requireCurrency(code: string) {
-    const currency = await this.prisma.currency.findUnique({
+  private async lockCatalog(tx: Prisma.TransactionClient, customerId: string, serviceTypeId?: string, servicePackageId?: string, currency?: string) {
+    await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
+    if (serviceTypeId) await tx.$queryRaw`SELECT id FROM service_types WHERE id = ${serviceTypeId} FOR UPDATE`;
+    if (currency) await tx.$queryRaw`SELECT code FROM currencies WHERE code = ${currency.trim().toUpperCase()} FOR UPDATE`;
+    if (servicePackageId) await tx.$queryRaw`SELECT id FROM service_packages WHERE id = ${servicePackageId} FOR UPDATE`;
+  }
+
+  private async requireCurrency(tx: Prisma.TransactionClient, code: string) {
+    const currency = await tx.currency.findUnique({
       where: { code: code.trim().toUpperCase() },
     });
     if (!currency?.active || !currency.rateToJod || !currency.effectiveDate) {
@@ -403,18 +418,19 @@ export class SubscriptionsService {
   }
 
   private async requireParents(
+    tx: Prisma.TransactionClient,
     customerId: string,
     serviceTypeId: string,
     servicePackageId?: string,
   ) {
     const [customer, serviceType, servicePackage] = await Promise.all([
-      this.prisma.customer.findUnique({ where: { id: customerId }, select: { status: true } }),
-      this.prisma.serviceType.findUnique({
+      tx.customer.findUnique({ where: { id: customerId }, select: { status: true } }),
+      tx.serviceType.findUnique({
         where: { id: serviceTypeId },
         select: { active: true },
       }),
       servicePackageId
-        ? this.prisma.servicePackage.findUnique({
+        ? tx.servicePackage.findUnique({
             where: { id: servicePackageId },
             select: {
               id: true,
