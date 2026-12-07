@@ -135,7 +135,7 @@ describe('CustomersService', () => {
   it('rechecks the requested issuer before reassignment and allows unrelated edits without a live issuer', async () => {
     const oldState = { id: 'customer-id', nameEn: 'Customer', nameAr: null, phone: null, billingEntityLiveId: null };
     const tx = {
-      $queryRaw: jest.fn(() => Promise.resolve([])),
+      $queryRaw: jest.fn<() => Promise<Array<{ id: string }>>>(() => Promise.resolve([])),
       customer: { findUnique: jest.fn(() => Promise.resolve(oldState)), update: jest.fn(() => Promise.resolve(oldState)) },
     };
     const prisma = {
