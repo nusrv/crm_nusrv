@@ -97,4 +97,49 @@ describe('ServicePackagesService', () => {
     expect(tx.$queryRaw).not.toHaveBeenCalled();
   });
 
+  it('retains a disabled term even after its currency is recreated, and permits explicit removal', async () => {
+    const oldState = { id: 'package-id', serviceTypeId: 'type-id', active: true };
+    const term = { termMonths: 12, currency: 'USD', standardSellingPrice: '10.000' };
+    const tx = {
+      $queryRaw: jest.fn<() => Promise<unknown[]>>()
+        .mockResolvedValueOnce([{ code: 'USD' }])
+        .mockResolvedValueOnce([{ termMonths: 12, currency: 'USD', active: false }])
+        .mockResolvedValueOnce([{ termMonths: 12, currency: 'USD', active: false }]),
+      servicePackageTerm: { deleteMany: jest.fn() },
+      servicePackage: { update: jest.fn(() => Promise.resolve(oldState)) },
+    };
+    const prisma = {
+      servicePackage: { findUnique: jest.fn(() => Promise.resolve(oldState)) },
+      $transaction: (callback: (value: typeof tx) => unknown) => callback(tx),
+    };
+    const service = new ServicePackagesService(prisma as never, { record: jest.fn() } as never);
+    await service.update('package-id', { terms: [term] }, { actorId: 'actor' });
+    expect(tx.servicePackage.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ terms: { create: [{ ...term, active: false }] } }),
+    }));
+    await service.update('package-id', { terms: [] }, { actorId: 'actor' });
+    expect(tx.servicePackage.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ terms: { create: [] } }),
+    }));
+  });
+
+  it('rejects a new term in a removed currency before replacing existing terms', async () => {
+    const oldState = { id: 'package-id', serviceTypeId: 'type-id', active: true };
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([])),
+      servicePackageTerm: { deleteMany: jest.fn() },
+      servicePackage: { update: jest.fn() },
+    };
+    const prisma = {
+      servicePackage: { findUnique: jest.fn(() => Promise.resolve(oldState)) },
+      $transaction: (callback: (value: typeof tx) => unknown) => callback(tx),
+    };
+    const service = new ServicePackagesService(prisma as never, {} as never);
+    await expect(service.update('package-id', {
+      terms: [{ termMonths: 12, currency: 'USD', standardSellingPrice: '10.000' }],
+    }, { actorId: 'actor' })).rejects.toThrow('active currency');
+    expect(tx.servicePackageTerm.deleteMany).not.toHaveBeenCalled();
+    expect(tx.servicePackage.update).not.toHaveBeenCalled();
+  });
+
 });
