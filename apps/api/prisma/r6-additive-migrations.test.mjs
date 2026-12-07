@@ -38,3 +38,20 @@ test('R6 worker observations add only a dedicated telemetry table', () => {
   assert.match(m, /observedAt\s+DateTime\s+@map\("observed_at"\)/);
   assert.match(m, /@@map\("mail_worker_observations"\)/);
 });
+
+test('QA2 upgrades historical append-only review evidence without allowing direct updates', () => {
+  const sql = statements('20261206010000_qa2_mailbox_history');
+  const drop = sql.findIndex(s => s === 'DROP TRIGGER `mail_dsn_reviews_no_update`');
+  const backfill = sql.findIndex(s => s.startsWith('UPDATE `mail_dsn_reviews` r JOIN'));
+  const restore = sql.findIndex(s => s.startsWith('CREATE TRIGGER `mail_dsn_reviews_no_update` BEFORE UPDATE'));
+  const fk = sql.find(s => s.includes('ADD CONSTRAINT `qa2_review_mail_live_fk`'));
+  const pin = sql.find(s => s.startsWith('CREATE TRIGGER `qa2_review_mail_pin` BEFORE INSERT'));
+  assert.ok(drop >= 0 && backfill > drop && restore > backfill);
+  assert.match(sql[backfill], /r\.mail_configuration_live_id = m\.id, r\.mail_configuration_label_snapshot = m\.label/);
+  assert.match(sql[restore], /SIGNAL SQLSTATE '45000'/);
+  assert.ok(!sql.some(s => s === 'DROP TRIGGER `mail_dsn_reviews_no_delete`'));
+  assert.match(fk ?? '', /ON DELETE SET NULL ON UPDATE RESTRICT/);
+  assert.match(pin ?? '', /NEW\.`mail_configuration_live_id` = NEW\.`mail_configuration_id`/);
+  assert.match(pin ?? '', /NEW\.`mail_configuration_label_snapshot` = \(SELECT m\.label/);
+  assert.match(model('MailDsnReview'), /onDelete: SetNull, onUpdate: Restrict, map: "qa2_review_mail_live_fk"/);
+});
