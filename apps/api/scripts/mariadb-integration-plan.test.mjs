@@ -18,18 +18,19 @@ test('one suite uses its dedicated target and exact Jest path, with mail disable
   assert.equal(run.env.NODE_ENV, 'test');
 });
 
-test('full legacy run preserves all twelve suites with distinct targets', () => {
+test('full MariaDB plan includes all thirteen suites with distinct targets', () => {
   const plan = planLegacyRuns([], { MARIADB_TEST_SUITE_URLS: JSON.stringify(all()) });
-  assert.equal(plan.length, 12);
-  assert.equal(new Set(plan.map((run) => run.env.DATABASE_URL)).size, 12);
-  assert.equal(new Set(plan.map((run) => run.args.at(-1))).size, 12);
+  assert.equal(plan.length, 13);
+  assert.equal(new Set(plan.map((run) => run.env.DATABASE_URL)).size, 13);
+  assert.equal(new Set(plan.map((run) => run.args.at(-1))).size, 13);
+  assert.equal(plan.find(run => run.id === 'qa2_upgrade')?.args.at(-1), 'prisma/mariadb-qa2-upgrade-live.spec.ts');
   assert.ok(plan.every((run) => !('MARIADB_TEST_SUITE_URLS' in run.env)));
 });
 
 test('rejects shared, missing, non-loopback, privileged and mismatched URL configurations', () => {
   assert.throws(() => planLegacyRuns([], single('core')));
   assert.throws(() => planLegacyRuns([], { MARIADB_TEST_SUITE_URLS: JSON.stringify({ ...all(), phase3c: target('core') }) }));
-  const missing = all(); delete missing.phase3e;
+  const missing = all(); delete missing.qa2_upgrade;
   assert.throws(() => planLegacyRuns([], { MARIADB_TEST_SUITE_URLS: JSON.stringify(missing) }));
   assert.throws(() => planLegacyRuns(['--suite', 'unknown'], single('core')));
   for (const url of [
