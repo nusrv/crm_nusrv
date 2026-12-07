@@ -232,6 +232,11 @@ liveDescribe('QA2 populated historical schema upgrade', () => {
     await expect(prisma.communicationThread.create({ data: {
       mailConfigurationId: ids.mailbox, subject: 'Invalid new thread', lastMessageAt: new Date(),
     } })).rejects.toThrow();
+    await expect(prisma.mailDsnReview.create({ data: {
+      identityKey: 'fixture:' + randomUUID(), mailConfigurationId: ids.mailbox,
+      folder: 'INBOX', uidValidity: 7n, uid: 44n, reason: 'REPORT_SHAPED', sourceSha256: hash,
+      subject: 'Invalid new review', fromAddress: 'reports@example.test', bodyText: messageBody, occurredAt: new Date(),
+    } })).rejects.toThrow();
     await prisma.subscription.update({ where: { id: ids.sub }, data: { notes: 'Historical edit remains possible' } });
     expect(await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub }, select: { currencyDefinitionCode: true } })).toEqual({ currencyDefinitionCode: null });
   }, 120_000);
