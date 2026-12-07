@@ -34,17 +34,17 @@ function harness<T>(tx: T) {
 describe('QA2 expanded ADMIN local deletion', () => {
   it('limits all newly added deletion routes to ADMIN', () => {
     for (const handler of [
-      TechnicalConnectionsController.prototype.remove,
-      SubscriptionConnectionsController.prototype.remove,
-      ServicePackagesController.prototype.remove,
-      ServiceTypesController.prototype.remove,
-      CurrenciesController.prototype.remove,
-      CustomerChannelsController.prototype.removeEmail,
-      CustomerChannelsController.prototype.removePhone,
-      CustomersController.prototype.deleteContact,
-      BillingEntitiesController.prototype.remove,
-      JoFotaraConnectionsController.prototype.remove,
-      MailSettingsController.prototype.remove,
+      controllerHandler(TechnicalConnectionsController.prototype, 'remove'),
+      controllerHandler(SubscriptionConnectionsController.prototype, 'remove'),
+      controllerHandler(ServicePackagesController.prototype, 'remove'),
+      controllerHandler(ServiceTypesController.prototype, 'remove'),
+      controllerHandler(CurrenciesController.prototype, 'remove'),
+      controllerHandler(CustomerChannelsController.prototype, 'removeEmail'),
+      controllerHandler(CustomerChannelsController.prototype, 'removePhone'),
+      controllerHandler(CustomersController.prototype, 'deleteContact'),
+      controllerHandler(BillingEntitiesController.prototype, 'remove'),
+      controllerHandler(JoFotaraConnectionsController.prototype, 'remove'),
+      controllerHandler(MailSettingsController.prototype, 'remove'),
     ]) {
       expect(Reflect.getMetadata(REQUIRED_ROLES_KEY, handler)).toEqual(['ADMIN']);
     }
@@ -204,8 +204,8 @@ describe('QA2 expanded ADMIN local deletion', () => {
     expect(tx.customer.updateMany).toHaveBeenCalledWith({ where: { billingEntityLiveId: 'i' }, data: { billingEntityLiveId: null, billingEntityNameSnapshot: 'Issuer' } });
     expect(tx.invoice.updateMany).toHaveBeenCalledWith({ where: { billingEntityLiveId: 'i' }, data: { billingEntityLiveId: null, revision: { increment: 1 } } });
     expect(tx.legacyImportRow.updateMany).toHaveBeenCalledWith({ where: { billingEntityId: 'i' }, data: { billingEntityId: null } });
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ subjectType: 'CustomerCodePrefix', subjectId: 'NS', metadata: expect.objectContaining({ lastValue: 10 }) }), tx);
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ subjectType: 'BillingEntityCode', subjectId: 'NS', metadata: expect.objectContaining({ invoiceCounter: '22', years: [{ year: 2026, lastValue: 22 }] }) }), tx);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ subjectType: 'CustomerCodePrefix', subjectId: 'NS', metadata: expect.objectContaining({ lastValue: 10 }) as unknown }), tx);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ subjectType: 'BillingEntityCode', subjectId: 'NS', metadata: expect.objectContaining({ invoiceCounter: '22', years: [{ year: 2026, lastValue: 22 }] }) as unknown }), tx);
   });
 
   it('preserves a JoFotara connection required for an uncertain external attempt', async () => {
@@ -252,7 +252,7 @@ describe('QA2 expanded ADMIN local deletion', () => {
     expect(tx.mailDsnReview.count.mock.invocationCallOrder[0]!).toBeLessThan(tx.mailConfiguration.delete.mock.invocationCallOrder[0]!);
     expect(tx.mailConfiguration.delete).toHaveBeenCalledWith({ where: { id: 'm' } });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'settings.mail.deleted',
-      metadata: expect.objectContaining({ detachedReviews: 1 }) }), tx);
+      metadata: expect.objectContaining({ detachedReviews: 1 }) as unknown }), tx);
     expect(tx.communicationThread.updateMany).toHaveBeenCalledWith({ where: { mailConfigurationLiveId: 'm' }, data: {
       mailConfigurationLiveId: null, mailConfigurationLabelSnapshot: 'Company mail', mailConfigurationEnvironmentSnapshot: 'PRODUCTION',
     } });
@@ -261,3 +261,10 @@ describe('QA2 expanded ADMIN local deletion', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ subjectType: 'MailIssuerScope', subjectId: 'issuer', eventKey: 'settings.mail.issuer_override_deleted' }), tx);
   });
 });
+
+// Read the original decorated function without extracting an unbound method.
+function controllerHandler(prototype: object, name: string): object {
+  const handler: unknown = Object.getOwnPropertyDescriptor(prototype, name)?.value;
+  if (typeof handler !== 'function') throw new Error('Missing controller handler: ' + name);
+  return handler;
+}

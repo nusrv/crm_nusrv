@@ -25,7 +25,7 @@ describe('QA2 local communication deletion', () => {
     return { tx, audit, service: new CommunicationThreadsService(prisma as never, audit as never, {} as never) };
   }
   it('limits deletion to ADMIN', () => {
-    for (const handler of [CommunicationThreadsController.prototype.remove, CommunicationThreadsController.prototype.removeMessage]) {
+    for (const handler of [controllerHandler(CommunicationThreadsController.prototype, 'remove'), controllerHandler(CommunicationThreadsController.prototype, 'removeMessage')]) {
       expect(Reflect.getMetadata(REQUIRED_ROLES_KEY, handler)).toEqual(['ADMIN']);
     }
   });
@@ -56,3 +56,10 @@ describe('QA2 local communication deletion', () => {
     expect(f.tx.emailMessage.deleteMany).not.toHaveBeenCalled();
   });
 });
+
+// Read the original decorated function without extracting an unbound method.
+function controllerHandler(prototype: object, name: string): object {
+  const handler: unknown = Object.getOwnPropertyDescriptor(prototype, name)?.value;
+  if (typeof handler !== 'function') throw new Error('Missing controller handler: ' + name);
+  return handler;
+}

@@ -117,11 +117,11 @@ describe('ServicePackagesService', () => {
     const service = new ServicePackagesService(prisma as never, { record: jest.fn() } as never);
     await service.update('package-id', { terms: [term] }, { actorId: 'actor' });
     expect(tx.servicePackage.update).toHaveBeenLastCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ terms: { create: [{ ...term, active: false }] } }),
+      data: expect.objectContaining({ terms: { create: [{ ...term, active: false }] } }) as unknown,
     }));
     await service.update('package-id', { terms: [] }, { actorId: 'actor' });
     expect(tx.servicePackage.update).toHaveBeenLastCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ terms: { create: [] } }),
+      data: expect.objectContaining({ terms: { create: [] } }) as unknown,
     }));
   });
 
@@ -143,7 +143,7 @@ describe('ServicePackagesService', () => {
     const service = new ServicePackagesService(prisma as never, { record: jest.fn() } as never);
     await service.update('package-id', { terms: [term] }, { actorId: 'actor' });
     expect(tx.servicePackage.update).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ terms: { create: [{ ...term, standardSupplierCost: '7.500' }] } }),
+      data: expect.objectContaining({ terms: { create: [{ ...term, standardSupplierCost: '7.500' }] } }) as unknown,
     }));
   });
 

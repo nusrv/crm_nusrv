@@ -22,7 +22,7 @@ describe('QA2 renewal deletion', () => {
     return { tx, audit, service: new RenewalCasesService(prisma as never, audit as never, {} as never, {} as never) };
   }
   it('allows ADMIN only', () => {
-    expect(Reflect.getMetadata(REQUIRED_ROLES_KEY, RenewalCasesController.prototype.remove)).toEqual(['ADMIN']);
+    expect(Reflect.getMetadata(REQUIRED_ROLES_KEY, controllerHandler(RenewalCasesController.prototype, 'remove'))).toEqual(['ADMIN']);
   });
   it('deletes a selected renewal without changing its subscription or deleting its invoices or canonical emails', async () => {
     const f = fixture();
@@ -31,7 +31,7 @@ describe('QA2 renewal deletion', () => {
       data: { sourceRenewalCaseId: null, renewalOfficialKey: null, revision: { increment: 1 } } });
     expect(f.tx.renewalCase.delete).toHaveBeenCalledWith({ where: { id: 'r' } });
     expect(f.audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'renewal.case.deleted',
-      subjectType: 'RenewalCycle', subjectId: 's:2026-12-10', metadata: expect.objectContaining({ detachedInvoices: 1 }) }), f.tx);
+      subjectType: 'RenewalCycle', subjectId: 's:2026-12-10', metadata: expect.objectContaining({ detachedInvoices: 1 }) as unknown }), f.tx);
   });
   it('does not delete a renewal while an outbound send owns an active lease', async () => {
     const f = fixture('PROCESSING');
@@ -40,3 +40,10 @@ describe('QA2 renewal deletion', () => {
     expect(f.audit.record).not.toHaveBeenCalled();
   });
 });
+
+// Read the original decorated function without extracting an unbound method.
+function controllerHandler(prototype: object, name: string): object {
+  const handler: unknown = Object.getOwnPropertyDescriptor(prototype, name)?.value;
+  if (typeof handler !== 'function') throw new Error('Missing controller handler: ' + name);
+  return handler;
+}

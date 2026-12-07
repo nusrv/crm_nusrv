@@ -7,7 +7,7 @@ import { attachVerifiedAccessContext } from './verified-access-context';
 
 describe('QA2 staff deletion security', () => {
   async function fixture(processing = false, adminCount = 2) {
-    const principal = attachVerifiedAccessContext({ id: 'actor', email: 'actor@example.test', displayName: 'Actor', roles: ['ADMIN'] } as AuthenticatedUser, 'session', Date.now() + 60000);
+    const principal = attachVerifiedAccessContext<AuthenticatedUser>({ id: 'actor', email: 'actor@example.test', displayName: 'Actor', roles: ['ADMIN'] }, 'session', Date.now() + 60000);
     const actor = { ...principal, active: true, lockedUntil: null, passwordChangeRequired: false, mfaEnabled: false,
       passwordHash: await hash('fixture-password'), roles: [{ role: { code: 'ADMIN' } }] };
     const target = { id: 'target', email: 'target@example.test', displayName: 'Target', active: true };
@@ -42,10 +42,10 @@ describe('QA2 staff deletion security', () => {
     const f = await fixture();
     await expect(f.service.remove(f.principal, 'target', { currentPassword: 'fixture-password' })).resolves.toEqual({ id: 'target', deleted: true });
     expect(f.tx.operatorReplyOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ actorId: 'target', status: 'QUEUED', smtpUncertain: false }),
-      data: expect.objectContaining({ status: 'CANCELLED' }),
+      where: expect.objectContaining({ actorId: 'target', status: 'QUEUED', smtpUncertain: false }) as unknown,
+      data: expect.objectContaining({ status: 'CANCELLED' }) as unknown,
     }));
-    expect(f.audit.record).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ cancelledReplies: 1, cancelledReminders: 2 }) }), f.tx);
+    expect(f.audit.record).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ cancelledReplies: 1, cancelledReminders: 2 }) as unknown }), f.tx);
   });
   it('does not delete during an active attributed send', async () => {
     const f = await fixture(true);

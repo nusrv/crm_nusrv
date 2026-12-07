@@ -475,7 +475,7 @@ describe('LegacyImportService', () => {
     expect(tx.legacyImportRow.deleteMany).toHaveBeenCalledWith({ where: { batchId: 'batch-id' } });
     expect(tx.legacyImportBatch.delete).toHaveBeenCalledWith({ where: { id: 'batch-id' } });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventKey: 'legacy_import.batch_deleted',
-      metadata: expect.objectContaining({ approvedOrLiveLinkedRows: 1, detachedSubscriptionLinks: 1 }) }), tx);
+      metadata: expect.objectContaining({ approvedOrLiveLinkedRows: 1, detachedSubscriptionLinks: 1 }) as unknown }), tx);
   });
 
   it('deletes an approved import row and only its source links, preserving live records', async () => {

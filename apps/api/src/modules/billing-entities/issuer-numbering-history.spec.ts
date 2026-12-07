@@ -12,7 +12,7 @@ describe('issuer numbering history', () => {
     await expect(readArchivedIssuerNumbering({ auditEvent: { findMany } } as never, 'ns', 'ns')).resolves.toEqual({
       customerCounter: 20, invoiceCounter: 30n, years: [{ year: 2026, lastValue: 15 }, { year: 2027, lastValue: 2 }],
     });
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ eventKey: 'billing_entity.numbering_retired' }) }));
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ eventKey: 'billing_entity.numbering_retired' }) as unknown }));
   });
   it('fails closed if an archive is malformed', async () => {
     const findMany = jest.fn(() => Promise.resolve([{ subjectType: 'CustomerCodePrefix', metadata: { lastValue: -1 } }]));

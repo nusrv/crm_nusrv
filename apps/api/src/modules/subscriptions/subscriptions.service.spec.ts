@@ -285,7 +285,7 @@ describe('SubscriptionsService.update Customer immutability', () => {
       where: { id: 'original-customer-id' },
       select: { status: true },
     });
-    expect(tx.subscription.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ customerId: undefined }) }));
+    expect(tx.subscription.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ customerId: undefined }) as unknown }));
   });
 });
 

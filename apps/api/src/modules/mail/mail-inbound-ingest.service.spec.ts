@@ -484,7 +484,7 @@ describe('MailInboundIngestService', () => {
       expect(summary.messagesIngested).toBe(0);
       expect(correlate).not.toHaveBeenCalled();
       expect(enqueueIfEnabled).not.toHaveBeenCalled();
-      expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ lastSyncUid: 1n }) }));
+      expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ lastSyncUid: 1n }) as unknown }));
     });
 
     it('a failed UID (correlation throws) stops the batch and never attempts a cursor CAS for it', async () => {

@@ -11,7 +11,7 @@ const context: HumanSubmissionContext = {
 const input = { confirmation: 'CREATE_REAL_JOFOTARA_INVOICE' };
 describe('Human-only real submission orchestration (mock gateway)', () => {
   function harness() {
-    const i = Object.assign(fixture(), { billingEntityLiveId: 'entity-a' as string | null, revision: 0 });
+    const i: ReturnType<typeof fixture> & { billingEntityLiveId: string | null; revision: number } = Object.assign(fixture(), { billingEntityLiveId: 'entity-a', revision: 0 });
     const c = {
       id: 'conn-a',
       billingEntityId: 'entity-a',
@@ -134,9 +134,9 @@ describe('Human-only real submission orchestration (mock gateway)', () => {
     const h = harness();
     // Return a snapshot from the initial lookup rather than a mutable shared test object.
     h.tx.invoice.findUnique.mockResolvedValueOnce({ ...h.i });
-    h.invoices.preflight.mockImplementationOnce(async () => {
+    h.invoices.preflight.mockImplementationOnce(() => {
       h.i.revision += 1;
-      return { valid: true };
+      return Promise.resolve({ valid: true });
     });
     await expect(h.service.submit(h.i.id, input, context)).rejects.toThrow('changed during preflight');
     expect(h.gateway.submit).not.toHaveBeenCalled();

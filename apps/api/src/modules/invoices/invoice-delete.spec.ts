@@ -21,7 +21,7 @@ describe('ADMIN local invoice deletion', () => {
       invoiceQrCorrection: { deleteMany: del('QR corrections') },
       fawtaraSubmission: { deleteMany: del('submissions') },
     };
-    const audit = { record: jest.fn((_event: unknown, _client: unknown) => {
+    const audit = { record: jest.fn<(_event: unknown, _client: unknown) => Promise<{ id: string }>>(() => {
       calls.push('audit');
       return Promise.resolve({ id: 'audit-1' });
     }) };
@@ -39,7 +39,7 @@ describe('ADMIN local invoice deletion', () => {
       expect(h.calls).toEqual(['lock', 'receipt revisions', 'receipts', 'payments', 'QR corrections', 'submissions', 'invoice', 'audit']);
       expect(h.audit.record).toHaveBeenCalledWith(expect.objectContaining({
         eventKey: 'invoice.deleted', actorId: 'admin-1', subjectId: 'invoice-1',
-        oldState: expect.objectContaining({ status }),
+        oldState: expect.objectContaining({ status }) as unknown,
       }), h.tx);
     },
   );

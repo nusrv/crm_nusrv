@@ -26,7 +26,7 @@ describe('invoice RBAC', () => {
   });
 
   it('restricts permanent invoice deletion to ADMIN', () => {
-    const roles = Reflect.getMetadata(REQUIRED_ROLES_KEY, InvoicesController.prototype.remove) as string[];
+    const roles = Reflect.getMetadata(REQUIRED_ROLES_KEY, controllerHandler(InvoicesController.prototype, 'remove')) as string[];
     expect(roles).toEqual(['ADMIN']);
     expect(allowed(roles, 'ADMIN')).toBe(true);
     expect(allowed(roles, 'ACCOUNTANT')).toBe(false);
@@ -40,3 +40,10 @@ describe('invoice RBAC', () => {
     );
   });
 });
+
+// Read the original decorated function without extracting an unbound method.
+function controllerHandler(prototype: object, name: string): object {
+  const handler: unknown = Object.getOwnPropertyDescriptor(prototype, name)?.value;
+  if (typeof handler !== 'function') throw new Error('Missing controller handler: ' + name);
+  return handler;
+}

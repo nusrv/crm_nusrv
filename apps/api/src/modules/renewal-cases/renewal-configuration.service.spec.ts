@@ -39,8 +39,8 @@ describe('RenewalConfigurationService', () => {
   });
 
   it('restricts all configuration deletion routes to ADMIN', () => {
-    for (const handler of [RenewalConfigurationController.prototype.removeReminderRule,
-      RenewalConfigurationController.prototype.removeTemplate, RenewalConfigurationController.prototype.removeNotificationRule]) {
+    for (const handler of [controllerHandler(RenewalConfigurationController.prototype, 'removeReminderRule'),
+      controllerHandler(RenewalConfigurationController.prototype, 'removeTemplate'), controllerHandler(RenewalConfigurationController.prototype, 'removeNotificationRule')]) {
       expect(Reflect.getMetadata(REQUIRED_ROLES_KEY, handler)).toEqual(['ADMIN']);
     }
   });
@@ -75,8 +75,8 @@ describe('RenewalConfigurationService', () => {
       where: { notificationRuleId: 'n' }, data: { notificationRuleId: null },
     });
     expect(tx.communicationOutbox.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ notificationRuleId: 'n', status: 'QUEUED', smtpUncertain: false }),
-      data: expect.objectContaining({ status: 'CANCELLED' }),
+      where: expect.objectContaining({ notificationRuleId: 'n', status: 'QUEUED', smtpUncertain: false }) as unknown,
+      data: expect.objectContaining({ status: 'CANCELLED' }) as unknown,
     }));
     await expect(service.removeTemplate('t', { actorId: 'admin' })).resolves.toEqual({ id: 't', deleted: true });
     expect(tx.reminderRule.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['sent'] }, templateId: 't' }, data: { templateId: null, enabled: false } });
@@ -107,3 +107,10 @@ describe('RenewalConfigurationService', () => {
     expect(audit.record).not.toHaveBeenCalled();
   });
 });
+
+// Read the original decorated function without extracting an unbound method.
+function controllerHandler(prototype: object, name: string): object {
+  const handler: unknown = Object.getOwnPropertyDescriptor(prototype, name)?.value;
+  if (typeof handler !== 'function') throw new Error('Missing controller handler: ' + name);
+  return handler;
+}
