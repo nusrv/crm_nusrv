@@ -187,7 +187,7 @@ describe('RenewalCasesService workflow actions — accepted prospective policy',
 
   function harness(
     oldStatus: RenewalCaseStatus,
-    options: { updateManyCount?: number; withOfficialInvoice?: boolean } = {},
+    options: { updateManyCount?: number; withOfficialInvoice?: boolean; invoiceRemovedBeforeLock?: boolean } = {},
   ) {
     const subscription = {
       id: 'subscription-id',
@@ -236,7 +236,7 @@ describe('RenewalCasesService workflow actions — accepted prospective policy',
       periodEnd: end,
     } : null;
     const tx = {
-      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'locked' }])),
+      $queryRaw: jest.fn((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('FROM invoices') && options.invoiceRemovedBeforeLock ? [] : [{ id: 'locked' }])),
       renewalCase: {
         updateMany,
         findUnique: jest.fn(() => Promise.resolve({ ...oldState, status: latestStatus })),
@@ -323,6 +323,8 @@ describe('RenewalCasesService workflow actions — accepted prospective policy',
   it('fulfills an accepted renewal with a linked official invoice, without payment evidence', async () => {
     const { service, tx, audit } = harness(RenewalCaseStatus.ACCEPTED, { withOfficialInvoice: true });
     await service.markFulfilled('case-id', { actorId: 'actor-id' });
+    expect(tx.$queryRaw).toHaveBeenNthCalledWith(1, expect.arrayContaining([expect.stringContaining('FROM customers')]), 'customer-id');
+    expect(tx.$queryRaw).toHaveBeenNthCalledWith(4, expect.arrayContaining([expect.stringContaining('FROM invoices')]), 'case-id');
     expect(tx.subscription.updateMany).toHaveBeenCalledWith({
       where: { id: 'subscription-id', renewalDate: due },
       data: { renewalDate: next, currentTermEndDate: end },
@@ -340,6 +342,13 @@ describe('RenewalCasesService workflow actions — accepted prospective policy',
       eventKey: 'renewal.case.marked_fulfilled',
       metadata: { invoiceId: 'official-invoice-id', trackingOnly: true },
     });
+  });
+
+  it('does not advance the subscription if the official invoice was deleted before the lock', async () => {
+    const { service, tx } = harness(RenewalCaseStatus.ACCEPTED, { withOfficialInvoice: true, invoiceRemovedBeforeLock: true });
+    await expect(service.markFulfilled('case-id', { actorId: 'actor-id' })).rejects.toThrow('verified official invoice');
+    expect(tx.invoice.findUnique).not.toHaveBeenCalled();
+    expect(tx.subscription.updateMany).not.toHaveBeenCalled();
   });
 
   it('rejects an accepted renewal without a verified same-cycle official invoice', async () => {
