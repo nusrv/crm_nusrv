@@ -114,6 +114,7 @@ export class CustomersService {
     }
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await this.lockActiveBillingEntity(tx, input.billingEntityId);
         const sourceSequence = await this.nextSourceSequence(tx);
         const customerCode = await this.customerCode.next(tx, input.billingEntityId);
         const customer = await tx.customer.create({
@@ -211,6 +212,9 @@ export class CustomersService {
     // the job of deactivate()/reactivate() below, via the shared setStatus() helper.
     try {
       return await this.prisma.$transaction(async (tx) => {
+        // Lock the requested live issuer before writing the customer, just as issuer retirement does.
+        // Unrelated edits remain possible even when the historical issuer has been removed.
+        if (input.billingEntityId) await this.lockActiveBillingEntity(tx, input.billingEntityId);
         const customer = await tx.customer.update({
           where: { id },
           data: { ...customerData, billingEntityLiveId: input.billingEntityId, billingEntityNameSnapshot: input.billingEntityId ? null : undefined },
@@ -473,6 +477,11 @@ export class CustomersService {
   private async nextSourceSequence(tx: Prisma.TransactionClient): Promise<number> {
     const highest = await tx.customer.aggregate({ _max: { sourceSequence: true } });
     return (highest._max.sourceSequence ?? 0) + 1;
+  }
+
+  private async lockActiveBillingEntity(tx: Prisma.TransactionClient, id: string): Promise<void> {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM billing_entities WHERE id = ${id} AND active = TRUE FOR UPDATE`;
+    if (rows.length !== 1) throw new BadRequestException('An active Billing Entity is required.');
   }
 
   private async requireActiveBillingEntity(id: string): Promise<void> {
