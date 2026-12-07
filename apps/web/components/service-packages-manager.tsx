@@ -17,6 +17,7 @@ interface PackageTerm {
   termMonths: number;
   currency: string;
   standardSellingPrice: string;
+  active: boolean;
 }
 interface ServicePackage {
   id: string;
@@ -85,6 +86,8 @@ export function ServicePackagesManager() {
         const [months, currency, price] = line.split(',').map((part) => part.trim());
         return { termMonths: Number(months), currency, standardSellingPrice: price };
       });
+    const originalTerms = editing?.terms.map(term => `${term.termMonths}, ${term.currency}, ${term.standardSellingPrice}`).join('\n') ?? '';
+    const termsChanged = !editing || value('terms') !== originalTerms;
     const specifications = value('specifications');
     if (!saveState.begin()) return;
     try {
@@ -92,13 +95,13 @@ export function ServicePackagesManager() {
         method: editing ? 'PATCH' : 'POST',
         body: JSON.stringify({
           ...(editing ? {} : { code: value('code') }),
-          serviceTypeId: value('serviceTypeId') || undefined,
+          serviceTypeId: !editing || value('serviceTypeId') !== (editing.serviceTypeId ?? '') ? value('serviceTypeId') || undefined : undefined,
           name: value('name'),
           kind: value('kind'),
           description: value('description') || undefined,
           specifications: specifications ? JSON.parse(specifications) : undefined,
-          terms,
-          ...(editing ? { active: value('active') === 'true' } : {}),
+          ...(termsChanged ? { terms } : {}),
+          ...(editing && (value('active') === 'true') !== editing.active ? { active: value('active') === 'true' } : {}),
         }),
       });
       setEditing(saved);
@@ -253,7 +256,7 @@ export function ServicePackagesManager() {
                       ? item.terms
                           .map(
                             (term) =>
-                              `${term.termMonths}m ${term.standardSellingPrice} ${term.currency}`,
+                              `${term.termMonths}m ${term.standardSellingPrice} ${term.currency}${term.active ? '' : ' (Inactive)'}`,
                           )
                           .join(' · ')
                       : 'Custom price'}
