@@ -85,10 +85,18 @@ async function main(): Promise<void> {
         specifications: packageSeed.specifications,
         sourceReference: 'Packages.docx',
       };
+      // Lock catalog parents before creating a package, as in the API.
+      const typeRows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM service_types WHERE id = ${serviceTypeId} AND active = TRUE FOR UPDATE`;
+      if (!typeRows.length) continue;
+      const availableCurrencies = new Set<string>();
+      for (const code of [...new Set(terms.map(term => term.currency))].sort()) {
+        if (deletedCatalogCodes.has('currency.deleted:' + code)) continue;
+        const rows = await tx.$queryRaw<Array<{ code: string }>>`SELECT code FROM currencies WHERE code = ${code} AND active = TRUE FOR UPDATE`;
+        if (rows.length) availableCurrencies.add(code);
+      }
       const servicePackage = await tx.servicePackage.create({ data: { ...catalogData, serviceTypeId } });
       for (const term of terms) {
-        if (deletedCatalogCodes.has('currency.deleted:' + term.currency)) continue;
-        if (!(await tx.currency.findFirst({ where: { code: term.currency, active: true }, select: { code: true } }))) continue;
+        if (!availableCurrencies.has(term.currency)) continue;
         await tx.servicePackageTerm.create({ data: { ...term, servicePackageId: servicePackage.id } });
       }
     }
@@ -154,20 +162,20 @@ async function main(): Promise<void> {
         return value && typeof value === 'object' && !Array.isArray(value) && typeof value.email === 'string' && value.email.trim().toLowerCase() === email;
       });
       if (!existing && wasDeleted) throw new Error('The seed administrator was deleted. Use an existing administrator to manage accounts.');
-      const user = await tx.user.upsert({
-        where: { email },
-        update: {},
-        create: {
-          email,
-          displayName: 'Initial Administrator',
-          passwordHash: await hash(password),
-        },
-      });
-      await tx.userRole.upsert({
-        where: { userId_roleId: { userId: user.id, roleId: adminRole.id } },
-        update: {},
-        create: { userId: user.id, roleId: adminRole.id },
-      });
+      // Bootstrap only: never grant a role back to an existing identity, or
+      // change an existing account's password or disabled state on a seed rerun.
+      if (!existing) {
+        const user = await tx.user.create({
+          data: {
+            email,
+            displayName: 'Initial Administrator',
+            passwordHash: await hash(password),
+          },
+        });
+        await tx.userRole.create({
+          data: { userId: user.id, roleId: adminRole.id },
+        });
+      }
     } else if (email || password) {
       throw new Error('SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD must be supplied together.');
     }
