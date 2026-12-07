@@ -151,6 +151,13 @@ describe('Issuer branding profiles and retention', () => {
     });
     expect(flags.taxNumber).toBe(false);
   });
+  it('locks the issuer before creating or reusing logo assets', async () => {
+    const h = harness();
+    await h.service.uploadLogo('issuer-a', { buffer: png, mimetype: 'image/png' }, context);
+    expect(h.tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(h.tx.$queryRaw.mock.invocationCallOrder[0]!).toBeLessThan(h.tx.billingEntity.findUnique.mock.invocationCallOrder[0]!);
+    expect(h.tx.billingEntity.findUnique.mock.invocationCallOrder[0]!).toBeLessThan(h.tx.invoiceBrandingAsset.upsert.mock.invocationCallOrder[0]!);
+  });
   it('stores immutable deduplicated logo bytes separately, retaining earlier versions', async () => {
     const h = harness();
     const first = await h.service.uploadLogo(
