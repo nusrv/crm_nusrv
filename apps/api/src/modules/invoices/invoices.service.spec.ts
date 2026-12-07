@@ -574,6 +574,7 @@ describe('InvoicesService draft/preflight transitions', () => {
     const old = invoice();
     const ready = invoice({ status: InvoiceStatus.READY_FOR_FAWTARA });
     const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'entity-1' }])),
       invoice: {
         updateMany: jest.fn(() => Promise.resolve({ count: 1 })),
         findUniqueOrThrow: jest.fn(() => Promise.resolve(ready)),
@@ -633,6 +634,7 @@ describe('InvoicesService manual JoFotara officialization', () => {
     });
     let updateData: Record<string, unknown> = {};
     const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'entity-1' }])),
       invoice: {
         updateMany: jest.fn((input: { data: Record<string, unknown> }) => {
           updateData = input.data;
@@ -706,6 +708,68 @@ describe('InvoicesService manual JoFotara officialization', () => {
       tx,
     );
     expect(JSON.stringify(audit.record.mock.calls[0]?.[0])).toContain('"source":"MANUAL"');
+  });
+
+  const officialInput = {
+    fawtaraStatus: 'SUBMITTED' as const,
+    invoiceNumber: 'EINV-1',
+    acceptedAt: '2026-11-17T10:00:00.000Z',
+    qrImageDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+    officialCurrencyCode: 'JOD',
+    officialSubtotal: '100.000',
+    officialDiscountTotal: '0.000',
+    officialTaxTotal: '16.000',
+    officialGrandTotal: '116.000',
+  };
+
+  it('rejects issuer deactivation between preflight and the manual acceptance write', async () => {
+    const ready = invoice({ status: InvoiceStatus.READY_FOR_FAWTARA });
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([])),
+      invoice: { updateMany: jest.fn() },
+    };
+    const { service } = serviceWith({
+      invoice: { findUnique: jest.fn(() => Promise.resolve(ready)) },
+      $transaction: (cb: (client: typeof tx) => unknown) => cb(tx),
+    }, { validate: jest.fn(() => ({ valid: true, checks: [] })) });
+    await expect(service.recordFawtaraResult(ready.id, officialInput, context))
+      .rejects.toThrow('active legal issuer');
+    expect(tx.invoice.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects a renewal invoice after the customer is detached or reassigned', async () => {
+    for (const liveIssuer of [null, 'entity-2']) {
+      const ready = invoice({
+        status: InvoiceStatus.READY_FOR_FAWTARA,
+        sourceRenewalCaseId: 'renewal-1',
+      });
+      const renewal = {
+        status: 'ACCEPTED', customerDecision: 'ACCEPTED', subscriptionId: 'subscription-1',
+        dueDate: ready.periodStart, proposedPeriodStart: ready.periodStart,
+        proposedPeriodEnd: ready.periodEnd,
+        proposedNextRenewalDate: new Date(ready.periodEnd.getTime() + 86_400_000),
+        subscription: {
+          customerId: ready.customerId, renewalDate: ready.periodStart,
+          customer: { billingEntityId: 'entity-1', billingEntityLiveId: liveIssuer },
+        },
+      };
+      const tx = {
+        $queryRaw: jest.fn(() => Promise.resolve([{ id: 'entity-1' }])),
+        renewalCase: {
+          findUnique: jest.fn(() => Promise.resolve(renewal)),
+          findFirst: jest.fn(() => Promise.resolve(null)),
+        },
+        invoice: { updateMany: jest.fn() },
+      };
+      const { service } = serviceWith({
+        invoice: { findUnique: jest.fn(() => Promise.resolve(ready)) },
+        $transaction: (cb: (client: typeof tx) => unknown) => cb(tx),
+      }, { validate: jest.fn(() => ({ valid: true, checks: [] })) });
+      await expect(service.recordFawtaraResult(ready.id, officialInput, context))
+        .rejects.toThrow('no longer matches the accepted renewal');
+      expect(tx.$queryRaw).toHaveBeenCalledTimes(4);
+      expect(tx.invoice.updateMany).not.toHaveBeenCalled();
+    }
   });
 
   it('keeps an accepted invoice locked against draft edits', async () => {
