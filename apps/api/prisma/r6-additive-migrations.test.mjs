@@ -59,9 +59,10 @@ test('QA2 upgrades historical append-only review evidence without allowing direc
 test('QA2 MariaDB identity CHECKs follow restrictive foreign keys rather than referential write actions', () => {
   const issuer = statements('20261206009000_qa2_customer_issuer_history');
   for (const table of ['customers', 'invoices']) {
-    const fk = issuer.findIndex(s => s.startsWith('ALTER TABLE `' + table + '` DROP FOREIGN KEY `' + table + '_billing_entity_live_fkey`, ADD CONSTRAINT'));
+    const drop = issuer.findIndex(s => s === 'ALTER TABLE `' + table + '` DROP FOREIGN KEY `' + table + '_billing_entity_live_fkey`');
+    const fk = issuer.findIndex((s, i) => i > drop && s.startsWith('ALTER TABLE `' + table + '` ADD CONSTRAINT `' + table + '_billing_entity_live_fkey` FOREIGN KEY'));
     const check = issuer.findIndex(s => s.includes('ADD CONSTRAINT `' + table + '_issuer_identity_check` CHECK'));
-    assert.ok(fk >= 0 && check > fk);
+    assert.ok(drop >= 0 && fk === drop + 1 && check > fk);
     assert.match(issuer[fk], /ON DELETE RESTRICT ON UPDATE RESTRICT$/);
     assert.match(model(table === 'customers' ? 'Customer' : 'Invoice'), /onDelete: Restrict, onUpdate: Restrict, map: "/);
   }
@@ -69,7 +70,19 @@ test('QA2 MariaDB identity CHECKs follow restrictive foreign keys rather than re
   assert.match(mailbox.find(s => s.includes('ADD CONSTRAINT `qa2_branding_issuer_live_fk`')) ?? '', /ON DELETE RESTRICT ON UPDATE RESTRICT$/);
   assert.match(model('InvoiceBrandingAsset'), /onDelete: Restrict, onUpdate: Restrict, map: "qa2_branding_issuer_live_fk"/);
   const currency = statements('20261207000000_qa2_currency_identity_pin');
-  assert.match(currency[0], /DROP FOREIGN KEY `subscriptions_currency_definition_code_fkey`.*ON DELETE RESTRICT ON UPDATE RESTRICT$/);
-  assert.match(currency[1], /ADD CONSTRAINT `qa2_subscription_currency_identity_ck` CHECK/);
+  assert.equal(currency[0], 'ALTER TABLE `subscriptions` DROP FOREIGN KEY `subscriptions_currency_definition_code_fkey`');
+  assert.match(currency[1], /ADD CONSTRAINT `subscriptions_currency_definition_code_fkey`.*ON DELETE RESTRICT ON UPDATE RESTRICT$/);
+  assert.match(currency[2], /ADD CONSTRAINT `qa2_subscription_currency_identity_ck` CHECK/);
   assert.match(model('Subscription'), /fields: \[currencyDefinitionCode\], references: \[code\], onDelete: Restrict, onUpdate: Restrict/);
+});
+
+test('QA2 recovery suffix matches corrected migration and never recreates the same FK name in one ALTER', () => {
+  const issuer = statements('20261206009000_qa2_customer_issuer_history');
+  const recovery = readFileSync(new URL('../../../docs/deployment/qa2-customer-issuer-recovery.sql', import.meta.url), 'utf8')
+    .replace(/^\s*--[^\r\n]*/gm, '').split(';').map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  assert.deepEqual(recovery, issuer.slice(5));
+  assert.equal(recovery.length, 6);
+  for (const s of [...issuer, ...statements('20261207000000_qa2_currency_identity_pin')]) {
+    assert.doesNotMatch(s, /DROP FOREIGN KEY.*ADD CONSTRAINT/);
+  }
 });
