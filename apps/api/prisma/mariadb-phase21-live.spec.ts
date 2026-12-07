@@ -169,6 +169,29 @@ liveDescribe('Phase 2.1 MariaDB operational data integration', () => {
     expect(stored.servicePackage?.terms[0]?.active).toBe(false);
     expect(await prisma.serviceType.findUnique({ where: { id: type.id } })).toBeNull();
     expect(await prisma.currency.findUnique({ where: { code: 'QZX' } })).toBeNull();
+
+    // Recreating the currency definition must not silently reconnect historical
+    // contracts or reactivate the disabled catalog price.
+    await prisma.currency.create({ data: { code: 'QZX', name: 'Replacement definition', active: true,
+      rateToJod: '0.800000000', effectiveDate: new Date('2026-12-07') } });
+    await prisma.subscription.update({ where: { id: sub.id }, data: { notes: 'Unrelated edit' } });
+    const afterRecreation = await prisma.subscription.findUniqueOrThrow({
+      where: { id: sub.id }, include: { currencyDefinition: true, servicePackage: { include: { terms: true } } },
+    });
+    expect(afterRecreation.currencyDefinitionCode).toBeNull();
+    expect(afterRecreation.currencyDefinition).toBeNull();
+    expect(afterRecreation.currency).toBe('QZX');
+    expect(afterRecreation.sellingPriceJod?.toFixed(3)).toBe('70.000');
+    expect(afterRecreation.servicePackage?.terms[0]?.active).toBe(false);
+
+    // An explicit reassignment of a live definition is different from an unrelated edit.
+    await expect(prisma.subscription.update({
+      where: { id: sub.id }, data: { currencyDefinitionCode: 'JOD' },
+    })).rejects.toThrow();
+    await prisma.subscription.update({ where: { id: sub.id }, data: { currencyDefinitionCode: 'QZX' } });
+    expect(await prisma.subscription.findUniqueOrThrow({
+      where: { id: sub.id }, select: { currencyDefinitionCode: true, currency: true },
+    })).toEqual({ currencyDefinitionCode: 'QZX', currency: 'QZX' });
   });
 
   it('enforces package term uniqueness, foreign keys, and interval checks', async () => {
