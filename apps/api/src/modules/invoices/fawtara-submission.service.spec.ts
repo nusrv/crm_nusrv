@@ -141,6 +141,13 @@ describe('Human-only real submission orchestration (mock gateway)', () => {
     await expect(h.service.submit(h.i.id, input, context)).rejects.toThrow('changed during preflight');
     expect(h.gateway.submit).not.toHaveBeenCalled();
   });
+  it('does not send a renewal-linked invoice through the deferred API', async () => {
+    const h = harness();
+    Object.assign(h.i, { sourceRenewalCaseId: 'renewal-1' });
+    await expect(h.service.submit(h.i.id, input, context)).rejects.toThrow('Renewal invoice API submission is deferred');
+    expect(h.tx.fawtaraSubmission.create).not.toHaveBeenCalled();
+    expect(h.gateway.submit).not.toHaveBeenCalled();
+  });
   it('blocks another entity connection', async () => {
     const h = harness();
     await expect(
