@@ -361,25 +361,29 @@ export class MailOutboundService {
       return { kind: 'cancel', reason: 'previous_attempt_accepted_by_smtp' };
     }
 
-    // Revalidate the exact approved address and contact identity using the same rules as the draft.
+    const recipientError = await this.recipientError(this.prisma, row, ccAddresses);
+    return recipientError ? { kind: 'cancel', reason: recipientError } :
+      { kind: 'eligible', mailConfiguration, recipient: row.recipient, ccAddresses };
+  }
+
+  /** Reuse the same address rules at eligibility and at the locked attempt boundary. */
+  private async recipientError(db: Prisma.TransactionClient, row: OutboxContext, ccAddresses: string[]): Promise<string | null> {
     if (row.purpose) {
-      const { options } = await renewalRecipients(this.prisma, this.emailResolution, row.customerId);
-      const selected = options.some(entry => entry.contactId === row.recipientContactId && entry.email === row.recipient);
-      if (!ccAddressesRegistered(ccAddresses, options)) return { kind: 'cancel', reason: 'selected_cc_no_longer_registered' };
-      return selected
-        ? { kind: 'eligible', mailConfiguration, recipient: row.recipient, ccAddresses }
-        : { kind: 'cancel', reason: 'selected_recipient_no_longer_registered' };
+      const { options } = await renewalRecipients(db, this.emailResolution, row.customerId);
+      if (!ccAddressesRegistered(ccAddresses, options)) return 'selected_cc_no_longer_registered';
+      return options.some(entry => entry.contactId === row.recipientContactId && entry.email === row.recipient)
+        ? null : 'selected_recipient_no_longer_registered';
     }
 
     // Recipient identity boundary: before any SMTP attempt (attempts === 0), the authoritative
     // recipient may still change and is rebound. Once an attempt has occurred, the message's
     // addressed identity is pinned — a changed or now-missing recipient after that point is a
     // business decision (cancel + audit), never a silent retry-to-old or mutate-to-new.
-    const contact = await this.prisma.customerContact.findFirst({
+    const contact = await db.customerContact.findFirst({
       where: { customerId: row.customerId, email: row.recipient, active: true },
       select: { id: true },
     });
-    const channel = contact ? null : await this.prisma.customerEmailAddress.findFirst({
+    const channel = contact ? null : await db.customerEmailAddress.findFirst({
       where: {
         customerId: row.customerId,
         email: row.recipient,
@@ -388,18 +392,13 @@ export class MailOutboundService {
       },
       select: { id: true },
     });
-    const legacy = contact || channel ? null : await this.emailResolution.resolvePrimaryRecipient(row.customerId);
+    const legacy = contact || channel ? null : await this.emailResolution.resolvePrimaryRecipient(row.customerId, db);
     if (!contact && !channel &&
         (legacy?.source !== 'LEGACY_SCALAR_FALLBACK' || legacy.email !== row.recipient)) {
-      return { kind: 'cancel', reason: 'selected_recipient_no_longer_registered' };
+      return 'selected_recipient_no_longer_registered';
     }
 
-    return {
-      kind: 'eligible',
-      mailConfiguration,
-      recipient: row.recipient,
-      ccAddresses,
-    };
+    return null;
   }
 
   private async resolveNonEligible(
@@ -575,6 +574,10 @@ export class MailOutboundService {
       if (mailbox === 'MISSING') throw new PreAttemptEligibilityChangedError(row, 'mailbox_removed_before_attempt');
       if (mailbox === 'CHANGED') throw new MailboxChangedBeforeAttemptError();
       if (!(await this.lockCurrentDispatchCycle(tx, row))) throw new PreAttemptEligibilityChangedError(row, 'subscription_or_issuer_changed_before_attempt');
+      if (row.audience === ReminderAudience.CUSTOMER) {
+        const recipientError = await this.recipientError(tx, row, evidence.ccAddresses ?? []);
+        if (recipientError) throw new PreAttemptEligibilityChangedError(row, recipientError);
+      }
       // Serialize a manually authorized resend with any late SMTP acceptance for the
       // ORIGINAL message. recordSuccess() updates that original outbox and writes its
       // acceptance evidence in one transaction; locking its row here makes evidence
@@ -627,7 +630,7 @@ export class MailOutboundService {
         metadata: { attemptId, ...evidence, resendOfId: row.resendOfId ?? null },
       }, tx);
       return attemptId;
-    });
+    }, { isolationLevel: 'ReadCommitted' });
   }
 
   private async lockCurrentDispatchCycle(tx: Prisma.TransactionClient, row: OutboxContext): Promise<boolean> {
