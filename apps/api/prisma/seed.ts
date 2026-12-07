@@ -48,7 +48,7 @@ async function main(): Promise<void> {
       if (deletedIssuerCodes.has(entity.code.toUpperCase())) continue;
       await tx.billingEntity.upsert({
         where: { code: entity.code },
-        update: { ...entity, active: true },
+        update: {},
         create: entity,
       });
     }
@@ -62,17 +62,20 @@ async function main(): Promise<void> {
       if (deletedCatalogCodes.has('service_type.deleted:' + serviceType.code)) continue;
       await tx.serviceType.upsert({
         where: { code: serviceType.code },
-        update: { name: serviceType.name, active: true },
+        update: {},
         create: serviceType,
       });
     }
 
-    const serviceTypes = await tx.serviceType.findMany({ select: { id: true, code: true } });
+    const serviceTypes = await tx.serviceType.findMany({ where: { active: true }, select: { id: true, code: true } });
     const serviceTypeIds = new Map(serviceTypes.map((type) => [type.code, type.id]));
     for (const packageSeed of packageCatalogSeeds) {
       if (deletedCatalogCodes.has('service_package.deleted:' + packageSeed.code) || deletedCatalogCodes.has('service_type.deleted:' + packageSeed.serviceTypeCode)) continue;
       const serviceTypeId = serviceTypeIds.get(packageSeed.serviceTypeCode);
-      if (!serviceTypeId) throw new Error(`Missing service type ${packageSeed.serviceTypeCode}.`);
+      if (!serviceTypeId) continue;
+      // Existing catalog entries are operator-managed; never recreate omitted terms,
+      // overwrite prices, or reactivate disabled historical records on a seed rerun.
+      if (await tx.servicePackage.findUnique({ where: { code: packageSeed.code }, select: { id: true } })) continue;
       const { terms } = packageSeed;
       const catalogData = {
         code: packageSeed.code,
@@ -82,24 +85,11 @@ async function main(): Promise<void> {
         specifications: packageSeed.specifications,
         sourceReference: 'Packages.docx',
       };
-      const servicePackage = await tx.servicePackage.upsert({
-        where: { code: packageSeed.code },
-        update: { ...catalogData, serviceTypeId, active: true },
-        create: { ...catalogData, serviceTypeId },
-      });
+      const servicePackage = await tx.servicePackage.create({ data: { ...catalogData, serviceTypeId } });
       for (const term of terms) {
         if (deletedCatalogCodes.has('currency.deleted:' + term.currency)) continue;
-        await tx.servicePackageTerm.upsert({
-          where: {
-            servicePackageId_termMonths_currency: {
-              servicePackageId: servicePackage.id,
-              termMonths: term.termMonths,
-              currency: term.currency,
-            },
-          },
-          update: { standardSellingPrice: term.standardSellingPrice, active: true },
-          create: { ...term, servicePackageId: servicePackage.id },
-        });
+        if (!(await tx.currency.findFirst({ where: { code: term.currency, active: true }, select: { code: true } }))) continue;
+        await tx.servicePackageTerm.create({ data: { ...term, servicePackageId: servicePackage.id } });
       }
     }
 
