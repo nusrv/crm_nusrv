@@ -77,6 +77,7 @@ describe('SubscriptionsService.create Subscription Code generation', () => {
       },
       $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
     };
+    Object.assign(tx, { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'locked' }])), customer: prisma.customer, serviceType: prisma.serviceType, currency: prisma.currency });
     const audit = { record: jest.fn(() => Promise.resolve(undefined)) };
     const subscriptionCode = { next: jest.fn(() => Promise.resolve('FF0001-S03')) };
     const service = new SubscriptionsService(
@@ -139,6 +140,7 @@ describe('SubscriptionsService.create Renewal Date derivation', () => {
       },
       $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
     };
+    Object.assign(tx, { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'locked' }])), customer: prisma.customer, serviceType: prisma.serviceType, currency: prisma.currency });
     const audit = { record: jest.fn(() => Promise.resolve(undefined)) };
     const subscriptionCode = { next: jest.fn(() => Promise.resolve('FF0001-S01')) };
     const service = new SubscriptionsService(
@@ -265,6 +267,8 @@ describe('SubscriptionsService.update Customer immutability', () => {
       serviceType: { findUnique: jest.fn(() => Promise.resolve({ active: true })) },
       $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
     };
+    Object.assign(tx, { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'locked' }])), customer: prisma.customer, serviceType: prisma.serviceType });
+    Object.assign(tx.subscription, { findUnique: prisma.subscription.findUnique });
     const audit = { record: jest.fn(() => Promise.resolve(undefined)) };
     const service = new SubscriptionsService(prisma as never, audit as never, {} as never);
 
@@ -281,6 +285,7 @@ describe('SubscriptionsService.update Customer immutability', () => {
       where: { id: 'original-customer-id' },
       select: { status: true },
     });
+    expect(tx.subscription.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ customerId: undefined }) }));
   });
 });
 
@@ -320,6 +325,8 @@ describe('SubscriptionsService.update Renewal Date handling', () => {
       },
       $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
     };
+    Object.assign(tx, { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'locked' }])), customer: prisma.customer, serviceType: prisma.serviceType, currency: prisma.currency });
+    Object.assign(tx.subscription, { findUnique: prisma.subscription.findUnique });
     const audit = { record: jest.fn(() => Promise.resolve(undefined)) };
     const service = new SubscriptionsService(prisma as never, audit as never, {} as never);
     return { service, update };
