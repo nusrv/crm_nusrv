@@ -2,7 +2,7 @@ import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundExce
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { mailWorkersPaused } from './mail-worker-maintenance';
-import { hasMailboxConflict } from './mailbox-issuer-policy';
+import { hasMailboxConflict, sameInboundConnection } from './mailbox-issuer-policy';
 import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../database/prisma.service';
 import type { MailConfiguration, Prisma } from '../../generated/prisma/client';
@@ -97,7 +97,7 @@ export class MailSentObservationService {
         await tx.$queryRaw`SELECT id FROM mail_configurations WHERE id = ${id} FOR UPDATE`;
         const current = await tx.mailConfiguration.findUnique({ where: { id } });
         const epoch = await tx.mailSentConnectionEpoch.findUnique({ where: { mailConfigurationId: id } });
-        if (!current || !this.eligible(current) || await hasMailboxConflict(tx, current) || epoch?.generation !== snapshot.generation ||
+        if (!current || !this.eligible(current) || !sameInboundConnection(current, snapshot.row) || await hasMailboxConflict(tx, current) || epoch?.generation !== snapshot.generation ||
             await tx.mailEvidenceFolderCheckpoint.findFirst({ where: { mailConfigurationId: id, connectionGeneration: snapshot.generation, sourceKind: 'SENT' } })) {
           throw new ConflictException('Mailbox or baseline changed during verification.');
         }
