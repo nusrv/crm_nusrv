@@ -1087,6 +1087,7 @@ describe('QA2 final reminder approval fence', () => {
   it('does not transmit when ADMIN approval is revoked after the earlier eligibility reads', async () => {
     const h = buildHarness({ actorActiveAtAttempt: false });
     expect(await h.service.processOne('outbox-1')).toBe('cancelled');
-    expect(h.sendMock).not.toHaveBeenCalled();
+    expect(h.transport.send).not.toHaveBeenCalled();
+    expect(h.getPersistedRow().attempts).toBe(0);
   });
 });
