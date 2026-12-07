@@ -436,10 +436,6 @@ export function SubscriptionModal({
                   <strong>
                     {editing.customer.customerCode} · {customerCombinedLabel(editing.customer)}
                   </strong>
-                  <small className="muted">
-                    Customer is fixed once a subscription is created — its Subscription Code encodes
-                    this Customer. Use a Transfer workflow (not available yet) to move it.
-                  </small>
                 </div>
               ) : lockedCustomer ? (
                 <div className="field">
@@ -447,9 +443,6 @@ export function SubscriptionModal({
                   <strong>
                     {lockedCustomer.customerCode} · {customerCombinedLabel(lockedCustomer)}
                   </strong>
-                  <small className="muted">
-                    Locked because this subscription is being added from Customer Details.
-                  </small>
                 </div>
               ) : (
                 <CustomerCombobox
