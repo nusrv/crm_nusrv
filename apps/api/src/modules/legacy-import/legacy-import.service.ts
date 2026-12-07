@@ -880,19 +880,22 @@ export class LegacyImportService {
   }
 
   async reviewRow(id: string, input: ReviewLegacyRowDto, context: MutationContext) {
-    const oldState = await this.prisma.legacyImportRow.findUnique({
-      where: { id },
-      omit: { rawValuesCiphertext: true },
-    });
-    if (!oldState) throw new NotFoundException('Staged row not found.');
-    if (oldState.status === LegacyImportRowStatus.APPROVED) {
-      throw new ConflictException('Approved source rows are immutable.');
-    }
-    const customer = await this.validateReview(input);
-    const duplicateCandidates = Array.isArray(oldState.duplicateCandidates)
-      ? oldState.duplicateCandidates
-      : [];
-    const result = await this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
+      await requireCurrentOperator(tx, context.actorId);
+      await this.lockImportBatchForRow(tx, id);
+      const oldState = await tx.legacyImportRow.findUnique({
+        where: { id }, omit: { rawValuesCiphertext: true },
+      });
+      if (!oldState) throw new NotFoundException('Staged row not found.');
+      if (oldState.status === LegacyImportRowStatus.APPROVED) {
+        throw new ConflictException('Approved source rows are immutable.');
+      }
+      const customer = await this.validateReview(input, tx);
+      await this.lockActiveImportIssuer(tx, customer.billingEntityId);
+      if (input.customerResolution === LegacyCustomerResolution.ATTACH_EXISTING && input.candidateCustomerId) {
+        await this.lockImportCustomerIssuer(tx, input.candidateCustomerId, customer.billingEntityId);
+      }
+      const duplicateCandidates = Array.isArray(oldState.duplicateCandidates) ? oldState.duplicateCandidates : [];
       const reviewed = await tx.legacyImportRow.update({
         where: { id },
         data: {
@@ -939,18 +942,17 @@ export class LegacyImportService {
           tx,
         );
       }
+      await tx.legacyImportBatch.update({
+        where: { id: oldState.batchId }, data: { status: LegacyImportBatchStatus.IN_REVIEW },
+      });
       return reviewed;
-    });
-    await this.prisma.legacyImportBatch.update({
-      where: { id: oldState.batchId },
-      data: { status: LegacyImportBatchStatus.IN_REVIEW },
-    });
-    return result;
+    }, { isolationLevel: 'ReadCommitted' });
   }
 
   async approveRow(id: string, context: MutationContext) {
-    const result = await this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
       await requireCurrentOperator(tx, context.actorId);
+      await this.lockImportBatchForRow(tx, id);
       const row = await tx.legacyImportRow.findUnique({
         where: { id },
         include: { subscriptionLinks: { include: { subscription: true } } },
@@ -963,10 +965,11 @@ export class LegacyImportService {
           reused: true,
         };
       }
-      if (row.billingEntityId === null) throw new BadRequestException('Select an existing issuer before approval.');
       if (row.status !== LegacyImportRowStatus.READY_FOR_APPROVAL) {
         throw new BadRequestException('The staged row must be validated before approval.');
       }
+      if (!row.billingEntityId) throw new BadRequestException('Select an existing issuer before approval.');
+      await this.lockActiveImportIssuer(tx, row.billingEntityId);
       const claimed = await tx.legacyImportRow.updateMany({
         where: { id, status: LegacyImportRowStatus.READY_FOR_APPROVAL },
         data: { status: LegacyImportRowStatus.STAGED },
@@ -979,6 +982,7 @@ export class LegacyImportService {
       if (mapping.customerResolution === LegacyCustomerResolution.ATTACH_EXISTING) {
         if (!mapping.candidateCustomerId)
           throw new BadRequestException('Existing customer is required.');
+        await this.lockImportCustomerIssuer(tx, mapping.candidateCustomerId, row.billingEntityId);
         const customer = await tx.customer.findUnique({
           where: { id: mapping.candidateCustomerId },
         });
@@ -988,6 +992,9 @@ export class LegacyImportService {
         customerId = customer.id;
       } else {
         if (!mapping.customer) throw new BadRequestException('Mapped customer data is required.');
+        if (mapping.customer.billingEntityId !== row.billingEntityId) {
+          throw new ConflictException('The mapped issuer changed. Review this import row again.');
+        }
         const {
           contacts,
           emailChannels,
@@ -1008,6 +1015,7 @@ export class LegacyImportService {
           : null;
 
         let customer = existingCanonicalCustomer;
+        if (customer) await this.lockImportCustomerIssuer(tx, customer.id, row.billingEntityId);
         if (!customer) {
           const customerCode = await this.customerCode.next(tx, customerInput.billingEntityId);
           const created = await tx.customer.create({
@@ -1215,13 +1223,34 @@ export class LegacyImportService {
         },
         tx,
       );
+      await this.refreshBatchStatus(tx, row.batchId);
       return { customerId, subscriptions, reused: false, batchId: row.batchId };
-    });
-    if ('batchId' in result && result.batchId) await this.refreshBatchStatus(result.batchId);
-    return result;
+    }, { isolationLevel: 'ReadCommitted' });
   }
 
-  private async validateReview(input: ReviewLegacyRowDto): Promise<{ billingEntityId: string }> {
+  /** Serialize review, approval and deletion on the same parent batch. The
+   * subsequent row read is current under READ COMMITTED, not a stale snapshot. */
+  private async lockImportBatchForRow(tx: Prisma.TransactionClient, id: string) {
+    const batch = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT b.id FROM legacy_import_batches b
+      WHERE b.id = (SELECT r.batch_id FROM legacy_import_rows r WHERE r.id = ${id}) FOR UPDATE`;
+    if (!batch.length) throw new NotFoundException('Staged row not found.');
+  }
+
+  private async lockActiveImportIssuer(tx: Prisma.TransactionClient, id: string) {
+    const issuer = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM billing_entities WHERE id = ${id} AND active = TRUE FOR UPDATE`;
+    if (!issuer.length) throw new ConflictException('Select an active issuer and review this import row again.');
+  }
+
+  private async lockImportCustomerIssuer(tx: Prisma.TransactionClient, customerId: string, issuerId: string) {
+    const customer = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM customers WHERE id = ${customerId}
+        AND billing_entity_id = ${issuerId} AND billing_entity_live_id = billing_entity_id FOR UPDATE`;
+    if (!customer.length) throw new ConflictException('The selected customer’s issuer changed. Review this import row again.');
+  }
+
+  private async validateReview(input: ReviewLegacyRowDto, tx: Prisma.TransactionClient): Promise<{ billingEntityId: string }> {
     if (new Set(input.subscriptions.map((subscription) => subscription.serviceTypeId)).size === 0) {
       throw new BadRequestException('At least one subscription is required.');
     }
@@ -1237,7 +1266,7 @@ export class LegacyImportService {
     ) {
       throw new BadRequestException('Resolve every package classification before approval.');
     }
-    const serviceTypes = await this.prisma.serviceType.findMany({
+    const serviceTypes = await tx.serviceType.findMany({
       where: {
         id: { in: input.subscriptions.map((subscription) => subscription.serviceTypeId) },
         active: true,
@@ -1252,7 +1281,7 @@ export class LegacyImportService {
     const packageIds = input.subscriptions
       .map((entry) => entry.servicePackageId)
       .filter((id): id is string => Boolean(id));
-    const servicePackages = await this.prisma.servicePackage.findMany({
+    const servicePackages = await tx.servicePackage.findMany({
       where: { id: { in: packageIds }, active: true },
       select: { id: true, serviceTypeId: true, kind: true },
     });
@@ -1279,7 +1308,7 @@ export class LegacyImportService {
     if (input.customerResolution === LegacyCustomerResolution.ATTACH_EXISTING) {
       if (!input.candidateCustomerId)
         throw new BadRequestException('Select the existing customer.');
-      const customer = await this.prisma.customer.findUnique({
+      const customer = await tx.customer.findUnique({
         where: { id: input.candidateCustomerId },
         select: { billingEntityId: true, billingEntityLiveId: true },
       });
@@ -1293,7 +1322,7 @@ export class LegacyImportService {
         'Provide a Customer Name in English, Arabic, or both — it cannot be empty in both languages.',
       );
     }
-    const entity = await this.prisma.billingEntity.findUnique({
+    const entity = await tx.billingEntity.findUnique({
       where: { id: input.customer.billingEntityId },
       select: { active: true },
     });
@@ -1421,9 +1450,9 @@ export class LegacyImportService {
     }
   }
 
-  private async refreshBatchStatus(batchId: string): Promise<void> {
+  private async refreshBatchStatus(tx: Prisma.TransactionClient, batchId: string): Promise<void> {
     const [remaining, failed] = await Promise.all([
-      this.prisma.legacyImportRow.count({
+      tx.legacyImportRow.count({
         where: {
           batchId,
           status: {
@@ -1435,11 +1464,11 @@ export class LegacyImportService {
           },
         },
       }),
-      this.prisma.legacyImportRow.count({
+      tx.legacyImportRow.count({
         where: { batchId, status: LegacyImportRowStatus.FAILED },
       }),
     ]);
-    await this.prisma.legacyImportBatch.update({
+    await tx.legacyImportBatch.update({
       where: { id: batchId },
       data: {
         status:
