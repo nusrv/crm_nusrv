@@ -41,11 +41,13 @@ describe('CustomerChannelsService', () => {
   describe('email primary-scalar synchronization', () => {
     function harness() {
       const tx = {
+        $queryRaw: jest.fn(() => Promise.resolve([{ id: 'customer-id' }])),
         customer: {
           findUnique: jest.fn(() => Promise.resolve({ id: 'customer-id', secondaryEmail: null })),
           update: jest.fn(() => Promise.resolve({})),
         },
         customerEmailAddress: {
+          findFirst: jest.fn(() => Promise.resolve({ id: 'email-id', email: 'ap@example.test', primary: true })),
           updateMany: jest.fn(() => Promise.resolve({ count: 1 })),
           create: jest.fn(() =>
             Promise.resolve({ id: 'email-id', email: 'ap@example.test', primary: true }),
@@ -95,6 +97,7 @@ describe('CustomerChannelsService', () => {
         where: { customerId: 'customer-id', primary: true },
         data: { primary: false },
       });
+      expect(tx.$queryRaw.mock.invocationCallOrder[0]!).toBeLessThan(tx.customerEmailAddress.updateMany.mock.invocationCallOrder[0]!);
       expect(emailResolution.resolvePrimaryRecipient).toHaveBeenCalledWith('customer-id', tx);
       expect(tx.customer.update).toHaveBeenCalledWith({
         where: { id: 'customer-id' },
@@ -191,7 +194,9 @@ describe('CustomerChannelsService', () => {
     };
     const phoneNumber = { ...oldState, primary: true, active: true };
     const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'customer-id' }])),
       customerPhoneNumber: {
+        findFirst: jest.fn(() => Promise.resolve(oldState)),
         updateMany: jest.fn(() => Promise.resolve({ count: 1 })),
         update: jest.fn(() => Promise.resolve(phoneNumber)),
       },
@@ -227,7 +232,8 @@ describe('CustomerChannelsService', () => {
   });
 
   it('throws when updating a phone number that does not belong to the customer', async () => {
-    const prisma = { customerPhoneNumber: { findFirst: jest.fn(() => Promise.resolve(null)) } };
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve([{ id: 'customer-id' }])), customerPhoneNumber: { findFirst: jest.fn(() => Promise.resolve(null)) } };
+    const prisma = { $transaction: (callback: (client: typeof tx) => unknown) => callback(tx) };
     const audit = { record: jest.fn() };
     const service = new CustomerChannelsService(
       prisma as never,
