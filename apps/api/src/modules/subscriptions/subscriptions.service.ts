@@ -314,13 +314,19 @@ export class SubscriptionsService {
   // generated code correctly continues past this one rather than reusing its number.
   async remove(id: string, context: MutationContext) {
     return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id WHERE s.id = ${id} FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM renewal_cases WHERE subscription_id = ${id} FOR UPDATE`;
+      const initial = await tx.subscription.findUnique({ where: { id }, select: { customerId: true } });
+      if (!initial) throw new NotFoundException('Subscription not found.');
+      // Customer deletion, editing and final mail dispatch all take this parent
+      // first. Do not rely on the optimizer's lock order for a joined SELECT.
+      await tx.$queryRaw`SELECT id FROM customers WHERE id = ${initial.customerId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM subscriptions WHERE id = ${id} FOR UPDATE`;
       const subscription = await tx.subscription.findUnique({
         where: { id },
         select: { id: true, subscriptionCode: true, name: true, customerId: true },
       });
       if (!subscription) throw new NotFoundException('Subscription not found.');
+      if (subscription.customerId !== initial.customerId) throw new ConflictException('Subscription customer changed. Reload before deleting.');
+      await tx.$queryRaw`SELECT id FROM renewal_cases WHERE subscription_id = ${id} FOR UPDATE`;
 
       const renewalCaseIds = (
         await tx.renewalCase.findMany({ where: { subscriptionId: id }, select: { id: true } })
@@ -367,7 +373,7 @@ export class SubscriptionsService {
       );
 
       return { id, deleted: true };
-    });
+    }, { isolationLevel: 'ReadCommitted' });
   }
 
   private withCurrentJod<
