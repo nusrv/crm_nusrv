@@ -427,10 +427,17 @@ export class RenewalCasesService {
   }
 
   async markFulfilled(id: string, context: MutationContext) {
-    const existing = await this.prisma.renewalCase.findUnique({ where: { id }, select: { subscriptionId: true } });
+    const existing = await this.prisma.renewalCase.findUnique({ where: { id }, select: { subscriptionId: true, subscription: { select: { customerId: true } } } });
     if (!existing) throw new NotFoundException('Renewal case not found.');
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM customers WHERE id = ${existing.subscription.customerId} FOR UPDATE`;
       const { renewal: current, period } = await lockAcceptedRenewal(tx, id, existing.subscriptionId);
+      if (current.subscription.customerId !== existing.subscription.customerId)
+        throw new ConflictException('The renewal customer changed. Reload before fulfillment.');
+      // The invoice may be independently deleted or corrected. Hold its row
+      // until the tracking-only fulfillment commits; no payment gate is added.
+      const invoices = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM invoices WHERE renewal_official_key = ${id} FOR UPDATE`;
+      if (!invoices.length) throw new ConflictException('Record a verified official invoice linked to this renewal before fulfillment.');
       const invoice = await tx.invoice.findUnique({ where: { renewalOfficialKey: id } });
       if (!invoice || !isVerifiedOfficialInvoice(invoice) ||
           invoice.sourceRenewalCaseId !== id ||
@@ -457,7 +464,7 @@ export class RenewalCasesService {
       });
       if (result.kind === 'cas_lost') throw new ConflictException('Renewal changed concurrently.');
       return result.renewalCase;
-    });
+    }, { isolationLevel: 'ReadCommitted' });
   }
 
   private async transitionStatus(
