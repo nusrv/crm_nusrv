@@ -104,15 +104,20 @@ export class ServicePackagesService {
         if (terms) {
           // Lock currencies before reading current term flags; currency retirement
           // uses the same order and disables its prices transactionally.
-          const currentTerms = await tx.$queryRaw<Array<{ termMonths: number; currency: string; active: boolean | number }>>`
-            SELECT term_months AS termMonths, currency, active FROM service_package_terms
+          const currentTerms = await tx.$queryRaw<Array<{ termMonths: number; currency: string; active: boolean | number; standardSupplierCost: Prisma.Decimal | null }>>`
+            SELECT term_months AS termMonths, currency, active, standard_supplier_cost AS standardSupplierCost FROM service_package_terms
             WHERE service_package_id = ${id} FOR UPDATE`;
-          const inactive = new Set(currentTerms.filter(term => !term.active).map(term => this.termKey(term)));
+          const byKey = new Map(currentTerms.map(term => [this.termKey(term), term]));
           replacementTerms = terms.map(term => {
-            if (inactive.has(this.termKey(term))) return { ...term, active: false };
+            const previous = byKey.get(this.termKey(term));
+            // The editor exposes selling price, not supplier cost. Do not erase
+            // the saved cost of a retained term simply because its price changed.
+            const replacement = previous?.standardSupplierCost != null && term.standardSupplierCost === undefined
+              ? { ...term, standardSupplierCost: previous.standardSupplierCost.toString() } : term;
+            if (previous && !previous.active) return { ...replacement, active: false };
             if (!available.has(term.currency.toUpperCase()))
               throw new BadRequestException('Select an active currency for each new package term.');
-            return term;
+            return replacement;
           });
           await tx.servicePackageTerm.deleteMany({ where: { servicePackageId: id } });
         }
