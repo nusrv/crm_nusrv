@@ -88,10 +88,12 @@ export class ServiceTypesService {
         if (!record) throw new NotFoundException('Service type not found.');
         // Retain subscription contracts and package catalog history. Detached packages
         // are unavailable for new selection until an ADMIN explicitly assigns a type.
-        const subscriptions = await tx.subscription.updateMany({ where: { serviceTypeId: id },
-          data: { serviceTypeId: null, serviceTypeNameSnapshot: record.name } });
+        // Lock dependent packages before subscriptions, matching package retirement
+        // and subscription catalog writes; no external action is performed.
         const packages = await tx.servicePackage.updateMany({ where: { serviceTypeId: id },
           data: { serviceTypeId: null, serviceTypeNameSnapshot: record.name, active: false } });
+        const subscriptions = await tx.subscription.updateMany({ where: { serviceTypeId: id },
+          data: { serviceTypeId: null, serviceTypeNameSnapshot: record.name } });
         await tx.serviceType.delete({ where: { id } });
         await this.audit.record({
           actorType: ActorType.USER, actorId: context.actorId, eventKey: 'service_type.deleted',
