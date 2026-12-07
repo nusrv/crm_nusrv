@@ -511,7 +511,7 @@ describe('SubscriptionsService.remove', () => {
     };
     const tx = {
       $queryRaw: jest.fn<() => Promise<unknown[]>>()
-        .mockResolvedValueOnce([{ id: 'subscription-id' }]).mockResolvedValueOnce([{ id: 'case-1' }])
+        .mockResolvedValueOnce([{ id: 'customer-id' }]).mockResolvedValueOnce([{ id: 'subscription-id' }]).mockResolvedValueOnce([{ id: 'case-1' }])
         .mockResolvedValueOnce([{ id: 'outbox-id', status: 'DELIVERED', idempotencyKey: 'request-key', resendOfId: null, smtpUncertain: false, attempts: 1, emailMessageId: 'message-id' }]),
       subscription: {
         findUnique: jest.fn(() => Promise.resolve(subscription)),
@@ -544,6 +544,9 @@ describe('SubscriptionsService.remove', () => {
     const result = await service.remove('subscription-id', { actorId: 'actor-id' });
 
     expect(result).toEqual({ id: 'subscription-id', deleted: true });
+    expect(tx.$queryRaw).toHaveBeenNthCalledWith(1, expect.arrayContaining([expect.stringContaining('FROM customers')]), 'customer-id');
+    expect(tx.$queryRaw).toHaveBeenNthCalledWith(2, expect.arrayContaining([expect.stringContaining('FROM subscriptions')]), 'subscription-id');
+    expect(tx.$queryRaw).toHaveBeenNthCalledWith(3, expect.arrayContaining([expect.stringContaining('FROM renewal_cases')]), 'subscription-id');
     expect(tx.renewalCase.findMany).toHaveBeenCalledWith({
       where: { subscriptionId: 'subscription-id' },
       select: { id: true },
