@@ -12,6 +12,7 @@ export const LEGACY_SUITES = Object.freeze({
   phase3e: 'prisma/mariadb-phase3-slice-e-live.spec.ts',
   phase4: 'prisma/mariadb-phase4-live.spec.ts',
   branding: 'prisma/mariadb-branding-live.spec.ts',
+  qa2_upgrade: 'prisma/mariadb-qa2-upgrade-live.spec.ts',
 });
 export const SUITE_IDS = Object.freeze(Object.keys(LEGACY_SUITES));
 export const CHILD_TIMEOUT_MS = 480_000;
@@ -58,7 +59,7 @@ export function planLegacyRuns(args, env) {
       throw new Error('All-suite mode requires an explicit dedicated URL for each suite.');
     }
   } else {
-    throw new Error('Use --suite <known ID>, or provide all twelve isolated targets.');
+    throw new Error('Use --suite <known ID>, or provide all ' + SUITE_IDS.length + ' isolated targets.');
   }
   return ids.map((id) => {
     const target = validateTarget(id, targets[id]);
