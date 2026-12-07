@@ -70,6 +70,7 @@ function harness(options: { existing?: ReturnType<typeof baseRow> } = {}) {
     billingEntity: { findFirst: jest.fn(() => Promise.resolve({ id: 'be-1' })) },
     communicationThread: { findFirst: jest.fn(() => Promise.resolve(null)) },
     emailMessage: { findFirst: jest.fn(() => Promise.resolve(null)) },
+    mailSentConnectionEpoch: { findUnique: jest.fn(() => Promise.resolve(null)) },
     mailEvidenceFolderCheckpoint: { findFirst: jest.fn(() => Promise.resolve(null)) },
     mailDsnReview: { findFirst: jest.fn(() => Promise.resolve(null)) },
     mailConfiguration: {
