@@ -1942,7 +1942,8 @@ model MailDsnReview {
   bodyText            String            @map("body_text") @db.Text
   occurredAt          DateTime          @map("occurred_at")
   createdAt           DateTime          @default(now()) @map("created_at")
-  mailConfiguration MailConfiguration? @relation(fields: [mailConfigurationLiveId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "qa2_review_mail_live_fk")
+  // Evidence is append-only: the FK action alone detaches the live reference.
+  mailConfiguration MailConfiguration? @relation(fields: [mailConfigurationLiveId], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "qa2_review_mail_live_fk")
   @@index([createdAt, id], map: "mail_dsn_reviews_created_idx")
   @@index([mailConfigurationId], map: "mail_dsn_reviews_config_fk")
   @@index([mailConfigurationLiveId], map: "qa2_review_mail_live_idx")
