@@ -128,6 +128,7 @@ interface HarnessOptions {
   contactRegistered?: boolean;
   actorActive?: boolean;
   actorActiveAtAttempt?: boolean;
+  recipientRegisteredAtAttempt?: boolean;
   claimSucceeds?: boolean;
   existingThread?: { id: string; mailConfigurationId: string } | null;
   configResolution?: ConfigResolution;
@@ -242,6 +243,11 @@ function buildHarness(options: HarnessOptions = {}) {
     return Promise.resolve({ count: 1 });
   });
   const txLike = {
+    customerContact: {
+      findFirst: jest.fn(() => Promise.resolve(options.contactRegistered === false || options.recipientRegisteredAtAttempt === false ? null : { id: 'contact-1' })),
+      findMany: jest.fn(() => Promise.resolve(options.contactRegistered === false || options.recipientRegisteredAtAttempt === false ? [] : [{ id: 'contact-1', email: row.recipient, name: 'Contact', role: 'BILLING' }])),
+    },
+    customerEmailAddress: { findFirst: jest.fn(() => Promise.resolve(null)), findMany: jest.fn(() => Promise.resolve([])) },
     renewalCase: { updateMany: renewalCaseUpdateMany },
     $queryRaw: jest.fn((sql: TemplateStringsArray) => {
       if (sql.join('?').includes('FROM users u') && options.actorActiveAtAttempt === false) return Promise.resolve([]);
@@ -1086,6 +1092,15 @@ describe('R6 in-flight historical SMTP acceptance', () => {
 describe('QA2 final reminder approval fence', () => {
   it('does not transmit when ADMIN approval is revoked after the earlier eligibility reads', async () => {
     const h = buildHarness({ actorActiveAtAttempt: false });
+    expect(await h.service.processOne('outbox-1')).toBe('cancelled');
+    expect(h.transport.send).not.toHaveBeenCalled();
+    expect(h.getPersistedRow().attempts).toBe(0);
+  });
+});
+
+describe('QA2 final reminder recipient fence', () => {
+  it('cancels a reminder when its registered recipient is removed before the attempt', async () => {
+    const h = buildHarness({ recipientRegisteredAtAttempt: false });
     expect(await h.service.processOne('outbox-1')).toBe('cancelled');
     expect(h.transport.send).not.toHaveBeenCalled();
     expect(h.getPersistedRow().attempts).toBe(0);
