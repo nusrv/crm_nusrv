@@ -127,6 +127,7 @@ interface HarnessOptions {
   extraRows?: Row[];
   contactRegistered?: boolean;
   actorActive?: boolean;
+  actorActiveAtAttempt?: boolean;
   claimSucceeds?: boolean;
   existingThread?: { id: string; mailConfigurationId: string } | null;
   configResolution?: ConfigResolution;
@@ -243,6 +244,7 @@ function buildHarness(options: HarnessOptions = {}) {
   const txLike = {
     renewalCase: { updateMany: renewalCaseUpdateMany },
     $queryRaw: jest.fn((sql: TemplateStringsArray) => {
+      if (sql.join('?').includes('FROM users u') && options.actorActiveAtAttempt === false) return Promise.resolve([]);
       if (sql.join('?').includes('FROM mail_configurations') && options.mailboxAtAttempt === 'missing') return Promise.resolve([]);
       if (sql.join('?').includes('FROM subscriptions s')) {
         const allowed = cycleChecks++ === 0 ? options.currentCycleAtAttempt : options.currentCycleAtSuccess;
@@ -1078,5 +1080,13 @@ describe('R6 in-flight historical SMTP acceptance', () => {
     expect(h.getPersistedRow()).toMatchObject({ status: 'DELIVERED', attempts: 1, smtpUncertain: false });
     expect(h.renewalCaseUpdateMany).not.toHaveBeenCalled();
     expect(h.audit.record.mock.calls.some(([event]) => event.eventKey === 'mail.send.succeeded')).toBe(true);
+  });
+});
+
+describe('QA2 final reminder approval fence', () => {
+  it('does not transmit when ADMIN approval is revoked after the earlier eligibility reads', async () => {
+    const h = buildHarness({ actorActiveAtAttempt: false });
+    expect(await h.service.processOne('outbox-1')).toBe('cancelled');
+    expect(h.sendMock).not.toHaveBeenCalled();
   });
 });
