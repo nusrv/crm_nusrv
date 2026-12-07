@@ -223,6 +223,7 @@ export class MailSettingsService {
           const used = existing.lastSyncUidValidity !== null || existing.lastSyncUid !== null ||
             Boolean(await tx.communicationThread.findFirst({ where: { mailConfigurationId: id }, select: { id: true } })) ||
             Boolean(await tx.emailMessage.findFirst({ where: { mailConfigurationId: id }, select: { id: true } })) ||
+            Boolean(await tx.mailSentConnectionEpoch.findUnique({ where: { mailConfigurationId: id }, select: { mailConfigurationId: true } })) ||
             Boolean(await tx.mailEvidenceFolderCheckpoint.findFirst({ where: { mailConfigurationId: id }, select: { id: true } })) ||
             Boolean(await tx.mailDsnReview.findFirst({ where: { mailConfigurationId: id }, select: { id: true } }));
           if (used) throw new ConflictException('This mailbox identity has history or a cursor baseline. It cannot be replaced in place; preserve its identity and contact the administrator for a reviewed migration.');
