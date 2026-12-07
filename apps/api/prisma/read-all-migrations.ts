@@ -14,12 +14,16 @@ import { join } from 'node:path';
 // boundary on purpose (see mariadb-subscription-code-backfill-live.spec.ts's own `priorMigrations`
 // list, which stops deliberately short of its target migration to prove that migration's effect in
 // isolation) — those suites' narrow scope is the point, not drift.
-export function readAllMigrationsSql(): string {
+/** Named series also allows an explicit historical upgrade boundary without duplicating
+ * the migration list. A caller must deliberately choose its boundary and assert it exists. */
+export function readMigrationSeries(): Array<{ name: string; sql: string }> {
   const migrationsDir = join(process.cwd(), 'prisma', 'migrations');
-  const directories = readdirSync(migrationsDir)
+  return readdirSync(migrationsDir)
     .filter((entry) => statSync(join(migrationsDir, entry)).isDirectory())
-    .sort();
-  return directories
-    .map((directory) => readFileSync(join(migrationsDir, directory, 'migration.sql'), 'utf8'))
-    .join('\n');
+    .sort()
+    .map((name) => ({ name, sql: readFileSync(join(migrationsDir, name, 'migration.sql'), 'utf8') }));
+}
+
+export function readAllMigrationsSql(): string {
+  return readMigrationSeries().map(({ sql }) => sql).join('\n');
 }
