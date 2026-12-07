@@ -132,6 +132,17 @@ liveDescribe('MariaDB zero migration and Prisma integration', () => {
     });
     expect(subscription.sellingPrice.toFixed(3)).toBe('19.875');
     expect(subscription.startDate.toISOString()).toContain('2026-01-01');
+    // Direct legacy writers must still get a live currency pointer, not silently
+    // create detached history. Check stored state rather than the INSERT return.
+    expect(await prisma.subscription.findUniqueOrThrow({
+      where: { id: subscription.id }, select: { currencyDefinitionCode: true },
+    })).toEqual({ currencyDefinitionCode: 'JOD' });
+    await expect(prisma.subscription.update({
+      where: { id: subscription.id }, data: { currency: 'ZZZ' },
+    })).rejects.toThrow();
+    expect(await prisma.subscription.findUniqueOrThrow({
+      where: { id: subscription.id }, select: { currency: true, currencyDefinitionCode: true },
+    })).toEqual({ currency: 'JOD', currencyDefinitionCode: 'JOD' });
 
     const longEndpoint = `https://connection.example.test/${'segment-'.repeat(40)}`;
     expect(longEndpoint.length).toBeGreaterThan(191);
