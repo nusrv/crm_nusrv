@@ -17,3 +17,16 @@ export async function lockOutboundMailbox(
   if (!sameOutboundConnection(current, expected)) return 'CHANGED';
   return 'CURRENT';
 }
+
+/** The last human-approval fence precedes mailbox/customer/outbox locks. Staff
+ * administration takes the ADMIN role lock first as well. A revoked account
+ * cannot start a new SMTP attempt even if an earlier eligibility read passed. */
+export async function lockDispatchOperator(tx: Prisma.TransactionClient, actorId: string | null): Promise<boolean> {
+  if (!actorId) return false;
+  await tx.$queryRaw`SELECT id FROM roles WHERE code = 'ADMIN' FOR UPDATE`;
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id
+    JOIN roles r ON r.id = ur.role_id
+    WHERE u.id = ${actorId} AND u.active = TRUE AND r.code = 'ADMIN' FOR UPDATE`;
+  return rows.length === 1;
+}
