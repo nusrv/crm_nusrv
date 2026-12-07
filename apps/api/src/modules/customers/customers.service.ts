@@ -181,32 +181,9 @@ export class CustomersService {
   }
 
   async update(id: string, input: UpdateCustomerDto, context: MutationContext) {
-    const oldState = await this.prisma.customer.findUnique({
-      where: { id },
-      include: customerInclude,
-    });
-    if (!oldState) throw new NotFoundException('Customer not found.');
     if (input.billingEntityId === null) throw new BadRequestException('Select an active issuer or leave the current assignment unchanged.');
     if (input.billingEntityId) await this.requireActiveBillingEntity(input.billingEntityId);
     const { phoneCountryCallingCode, ...customerData } = input;
-    // Only re-validate the calling-code prefix when the phone value is actually changing.
-    // phoneCountryCallingCode is not persisted on this model (it only confirms consistency at
-    // write time), so re-submitting an unchanged phone from form defaults must not require the
-    // caller to retype the calling code on every unrelated edit.
-    if (
-      input.phone &&
-      input.phone !== oldState.phone &&
-      (!phoneCountryCallingCode || !input.phone.startsWith(phoneCountryCallingCode))
-    ) {
-      throw new BadRequestException('Phone must start with its country calling code.');
-    }
-    const effectiveNameEn = input.nameEn !== undefined ? input.nameEn : oldState.nameEn;
-    const effectiveNameAr = input.nameAr !== undefined ? input.nameAr : oldState.nameAr;
-    if (!effectiveNameEn?.trim() && !effectiveNameAr?.trim()) {
-      throw new BadRequestException(
-        'Provide a Customer Name in English, Arabic, or both — it cannot be empty in both languages.',
-      );
-    }
     // UpdateCustomerDto never carries `status` (see customers.dto.ts) — this generic edit path can
     // never change lifecycle status or trigger the subscription-suspend cascade. That is exclusively
     // the job of deactivate()/reactivate() below, via the shared setStatus() helper.
@@ -215,9 +192,30 @@ export class CustomersService {
         // Lock the requested live issuer before writing the customer, just as issuer retirement does.
         // Unrelated edits remain possible even when the historical issuer has been removed.
         if (input.billingEntityId) await this.lockActiveBillingEntity(tx, input.billingEntityId);
+        await this.lockContactCustomer(tx, id);
+        const oldState = await tx.customer.findUnique({ where: { id }, include: customerInclude });
+        if (!oldState) throw new NotFoundException('Customer not found.');
+        // Only re-validate the calling-code prefix when the phone value is actually changing.
+        // phoneCountryCallingCode is not persisted on this model (it only confirms consistency at
+        // write time), so re-submitting an unchanged phone from form defaults must not require the
+        // caller to retype the calling code on every unrelated edit.
+        if (
+          input.phone &&
+          input.phone !== oldState.phone &&
+          (!phoneCountryCallingCode || !input.phone.startsWith(phoneCountryCallingCode))
+        ) {
+          throw new BadRequestException('Phone must start with its country calling code.');
+        }
+        const effectiveNameEn = input.nameEn !== undefined ? input.nameEn : oldState.nameEn;
+        const effectiveNameAr = input.nameAr !== undefined ? input.nameAr : oldState.nameAr;
+        if (!effectiveNameEn?.trim() && !effectiveNameAr?.trim()) {
+          throw new BadRequestException(
+            'Provide a Customer Name in English, Arabic, or both — it cannot be empty in both languages.',
+          );
+        }
         const customer = await tx.customer.update({
           where: { id },
-          data: { ...customerData, billingEntityLiveId: input.billingEntityId, billingEntityNameSnapshot: input.billingEntityId ? null : undefined },
+          data: { ...customerData, status: undefined, customerCode: undefined, primaryEmail: undefined, billingEntityLiveId: input.billingEntityId, billingEntityNameSnapshot: input.billingEntityId ? null : undefined },
           include: customerInclude,
         });
         await this.audit.record(
