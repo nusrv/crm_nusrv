@@ -64,6 +64,7 @@ function harness(options: {
   resolvedRecipient?: { email: string; source: string } | null;
   mailConfigUsable?: boolean;
   actorActiveAtAttempt?: boolean;
+  recipientChangedAtAttempt?: boolean;
   sendImpl?: () => Promise<MailAcceptance>;
   clockNow?: Date;
 }) {
@@ -172,8 +173,9 @@ function harness(options: {
     ),
   };
   const emailResolution = {
-    resolvePrimaryRecipient: jest.fn(() =>
-      Promise.resolve(options.resolvedRecipient === undefined ? { email: options.row.recipient, source: 'NORMALIZED_PRIMARY' } : options.resolvedRecipient),
+    resolvePrimaryRecipient: jest.fn((_customerId: string, tx?: unknown) =>
+      Promise.resolve(tx && options.recipientChangedAtAttempt ? { email: 'changed@example.test', source: 'NORMALIZED_PRIMARY' } :
+        options.resolvedRecipient === undefined ? { email: options.row.recipient, source: 'NORMALIZED_PRIMARY' } : options.resolvedRecipient),
     ),
   };
   const health = { record: healthRecord };
@@ -544,6 +546,15 @@ describe('QA2 final reply approval fence', () => {
   it('does not transmit when ADMIN approval is revoked after the earlier eligibility reads', async () => {
     const h = harness({ row: baseRow(), actorActiveAtAttempt: false });
     expect(await h.service.processOne('outbox-1')).toBe('cancelled');
+    expect(h.sendMock).not.toHaveBeenCalled();
+    expect(h.rows.get('outbox-1')?.attempts).toBe(0);
+  });
+});
+
+describe('QA2 final reply recipient fence', () => {
+  it('defers a never-attempted reply when its recipient changes before reservation', async () => {
+    const h = harness({ row: baseRow(), recipientChangedAtAttempt: true });
+    expect(await h.service.processOne('outbox-1')).toBe('deferred');
     expect(h.sendMock).not.toHaveBeenCalled();
     expect(h.rows.get('outbox-1')?.attempts).toBe(0);
   });
