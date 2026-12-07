@@ -17,6 +17,7 @@ describe('CustomersService', () => {
       () => Promise.resolve(customer),
     );
     const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'entity-id' }])),
       customer: {
         create,
         aggregate: jest.fn(() => Promise.resolve({ _max: { sourceSequence: 4 } })),
@@ -83,6 +84,7 @@ describe('CustomersService', () => {
     const customer = { id: 'customer-id', nameEn: null, nameAr: 'Arabic Name' };
     const create = jest.fn(() => Promise.resolve(customer));
     const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([{ id: 'entity-id' }])),
       customer: {
         create,
         aggregate: jest.fn(() => Promise.resolve({ _max: { sourceSequence: null } })),
@@ -108,6 +110,47 @@ describe('CustomersService', () => {
         { actorId: 'actor-id' },
       ),
     ).resolves.toBe(customer);
+  });
+
+  it('rejects issuer retirement or deactivation after the initial customer-create check', async () => {
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([])),
+      customer: { create: jest.fn(), aggregate: jest.fn() },
+    };
+    const prisma = {
+      billingEntity: { findUnique: jest.fn(() => Promise.resolve({ active: true })) },
+      $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
+    };
+    const customerCode = { next: jest.fn() };
+    const service = new CustomersService(prisma as never, {} as never, customerCode as never, {} as never);
+    await expect(service.create({
+      nameEn: 'Customer', primaryEmail: 'billing@example.test', billingEntityId: 'entity-id',
+      preferredLanguage: 'en', status: CustomerStatus.ACTIVE,
+    }, { actorId: 'actor-id' })).rejects.toThrow('active Billing Entity');
+    expect(tx.customer.aggregate).not.toHaveBeenCalled();
+    expect(customerCode.next).not.toHaveBeenCalled();
+    expect(tx.customer.create).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the requested issuer before reassignment and allows unrelated edits without a live issuer', async () => {
+    const oldState = { id: 'customer-id', nameEn: 'Customer', nameAr: null, phone: null, billingEntityLiveId: null };
+    const tx = {
+      $queryRaw: jest.fn(() => Promise.resolve([])),
+      customer: { update: jest.fn(() => Promise.resolve(oldState)) },
+    };
+    const prisma = {
+      billingEntity: { findUnique: jest.fn(() => Promise.resolve({ active: true })) },
+      customer: { findUnique: jest.fn(() => Promise.resolve(oldState)) },
+      $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
+    };
+    const service = new CustomersService(prisma as never, { record: jest.fn() } as never, {} as never, {} as never);
+    await expect(service.update('customer-id', { billingEntityId: 'entity-id' }, { actorId: 'actor-id' }))
+      .rejects.toThrow('active Billing Entity');
+    expect(tx.customer.update).not.toHaveBeenCalled();
+    tx.$queryRaw.mockClear();
+    await service.update('customer-id', { nameEn: 'Renamed' }, { actorId: 'actor-id' });
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+    expect(tx.customer.update).toHaveBeenCalledTimes(1);
   });
 
   it('lists customers in source-appearance order by default, not alphabetically', async () => {
