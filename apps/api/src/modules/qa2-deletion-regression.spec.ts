@@ -83,6 +83,7 @@ describe('QA2 expanded ADMIN local deletion', () => {
 
   it('detaches packages from subscriptions, preserving existing name snapshots and prices', async () => {
     const tx = {
+      $queryRaw: query([{ id: 'p' }]),
       servicePackage: { findUnique: query({ id: 'p', name: 'Package' }), delete: result() },
       subscription: { updateMany: result(2) },
       servicePackageTerm: { deleteMany: result(3) },
@@ -112,6 +113,7 @@ describe('QA2 expanded ADMIN local deletion', () => {
 
   it('protects base JOD and removes other currency definitions without changing contract denominations', async () => {
     const tx = {
+      $queryRaw: query([{ code: 'USD' }]),
       currency: { findUnique: query({ code: 'USD' }), delete: result() },
       servicePackageTerm: { updateMany: result(2) },
     };
@@ -125,6 +127,7 @@ describe('QA2 expanded ADMIN local deletion', () => {
 
   it('deletes an unused currency and audits the normalized code', async () => {
     const tx = {
+      $queryRaw: query([{ code: 'USD' }]),
       currency: { findUnique: query({ code: 'USD' }), delete: result() },
       servicePackageTerm: { updateMany: result(0) },
     };
@@ -174,7 +177,7 @@ describe('QA2 expanded ADMIN local deletion', () => {
   });
 
   it('deletes the selected combined contact independently of separately managed channels', async () => {
-    const tx = { customerContact: { findFirst: query({ id: 'c', customerId: 'owner' }), delete: result() } };
+    const tx = { $queryRaw: query([{ id: 'owner' }]), customerContact: { findFirst: query({ id: 'c', customerId: 'owner' }), delete: result() } };
     const { audit, prisma } = harness(tx);
     const service = new CustomersService(prisma as never, audit as never, {} as never, {} as never);
     await expect(service.deleteContact('owner', 'c', actor)).resolves.toEqual({ id: 'c', deleted: true });
