@@ -26,6 +26,9 @@ import { DEFER_RETRY_DELAY_MS, SMTP_RETRY_BACKOFF_MS } from './operator-reply-ti
 class OwnershipLostError extends Error {}
 class MailboxUnavailableBeforeAttemptError extends Error {}
 class OperatorUnavailableBeforeAttemptError extends Error {}
+class RecipientChangedBeforeAttemptError extends Error {
+  constructor(readonly attempted: boolean) { super('Recipient changed before attempt.'); }
+}
 
 const outboxContextInclude = {
   thread: true,
@@ -166,7 +169,7 @@ export class OperatorReplyOutboundService {
           mailConfigurationId: eligibility.mailConfiguration.id,
           recipient: currentRecipient,
           authorizedBy: row.actorId,
-        }, row, eligibility.mailConfiguration),
+        }, fresh, eligibility.mailConfiguration),
         (attemptId) => this.transport.send(
           {
             attemptId,
@@ -191,6 +194,8 @@ export class OperatorReplyOutboundService {
       );
     } catch (error) {
       if (error instanceof OwnershipLostError) return 'conflict';
+      if (error instanceof RecipientChangedBeforeAttemptError) return this.resolveNonEligible(outboxId,
+        { kind: error.attempted ? 'cancel' : 'defer', reason: 'recipient_changed_before_attempt' }, leaseToken);
       if (error instanceof OperatorUnavailableBeforeAttemptError) return this.resolveNonEligible(outboxId, { kind: 'cancel', reason: 'human_approval_required' }, leaseToken);
       if (error instanceof MailboxUnavailableBeforeAttemptError) return this.resolveNonEligible(outboxId, { kind: 'cancel', reason: 'mailbox_or_issuer_removed_before_attempt' }, leaseToken);
       if (error instanceof MailboxChangedBeforeAttemptError) return this.resolveNonEligible(outboxId, { kind: 'defer', reason: 'mail_configuration_unusable:MAILBOX_CHANGED_BEFORE_ATTEMPT' }, leaseToken);
@@ -397,7 +402,14 @@ export class OperatorReplyOutboundService {
       const issuer = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM customers WHERE id = ${row.thread.customerId}
         AND billing_entity_id = ${expectedMailbox.billingEntityId} AND billing_entity_live_id = billing_entity_id FOR UPDATE`;
-      if (!issuer.length) throw new MailboxUnavailableBeforeAttemptError();
+      if (!issuer.length || !row.thread.customerId) throw new MailboxUnavailableBeforeAttemptError();
+      const thread = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM communication_threads WHERE id = ${row.threadId}
+        AND customer_id = ${row.thread.customerId} AND mail_configuration_id = ${expectedMailbox.id}
+        AND mail_configuration_live_id = mail_configuration_id FOR UPDATE`;
+      if (!thread.length) throw new MailboxUnavailableBeforeAttemptError();
+      if ((await this.emailResolution.resolvePrimaryRecipient(row.thread.customerId, tx))?.email !== evidence.recipient)
+        throw new RecipientChangedBeforeAttemptError(row.attempts > 0 || Boolean(row.resendOfId));
       // Pair the original reply row lock with its acceptance evidence check. A late
       // original acceptance committed BEFORE this attempt cannot be overlooked;
       // a genuinely later acceptance remains the warned duplicate-delivery risk.
@@ -433,7 +445,7 @@ export class OperatorReplyOutboundService {
         metadata: { attemptId, ...evidence },
       }, tx);
       return attemptId;
-    });
+    }, { isolationLevel: 'ReadCommitted' });
   }
 
   private async recordSuccess(
