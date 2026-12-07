@@ -110,7 +110,7 @@ describe('CurrenciesService', () => {
         data: Record<string, unknown>;
       }) => Promise<typeof newState>
     >(() => Promise.resolve(newState));
-    const tx = { currency: { update } };
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve([{ code: 'USD' }])), currency: { update, findUnique: jest.fn(() => Promise.resolve(oldState)) } };
     const prisma = {
       currency: { findUnique: jest.fn(() => Promise.resolve(oldState)) },
       $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
@@ -129,6 +129,8 @@ describe('CurrenciesService', () => {
     );
 
     expect(result).toBe(newState);
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]!).toBeLessThan(tx.currency.findUnique.mock.invocationCallOrder[0]!);
+    expect(tx.currency.findUnique.mock.invocationCallOrder[0]!).toBeLessThan(update.mock.invocationCallOrder[0]!);
     expect(update.mock.calls[0]?.[0]).toMatchObject({
       where: { code: 'USD' },
       data: { rateToJod: '0.710000000' },
@@ -144,4 +146,14 @@ describe('CurrenciesService', () => {
       tx,
     );
   });
+
+  it('preserves the current exchange rate during a name-only update', async () => {
+    const oldState = { code: 'USD', name: 'Old name', rateToJod: { toString: () => '0.720' }, effectiveDate: new Date('2026-12-01'), active: true };
+    const update = jest.fn((args: { where: { code: string }; data: Record<string, unknown> }) => Promise.resolve({ ...oldState, ...args.data }));
+    const tx = { $queryRaw: jest.fn(() => Promise.resolve([{ code: 'USD' }])), currency: { findUnique: jest.fn(() => Promise.resolve(oldState)), update } };
+    const service = new CurrenciesService({ $transaction: (fn: (client: typeof tx) => unknown) => fn(tx) } as never, { record: jest.fn() } as never);
+    await service.update('USD', { name: 'New name' }, { actorId: 'admin' });
+    expect(update.mock.calls[0]?.[0].data).toMatchObject({ name: 'New name', rateToJod: '0.720', effectiveDate: oldState.effectiveDate });
+  });
+
 });
