@@ -94,6 +94,11 @@ export class FawtaraSubmissionService {
         throw new ConflictException('Invoice or issuer changed during preflight. Reload the invoice.');
       if (i.status !== InvoiceStatus.READY_FOR_FAWTARA)
         throw new BadRequestException('Invoice must be READY_FOR_FAWTARA.');
+      // Scope §14/§26 defers the external API. Until its renewal acceptance
+      // reservation/official-key semantics are implemented, even an internal
+      // caller must use the current manual path for renewal-linked invoices.
+      if (i.sourceRenewalCaseId)
+        throw new BadRequestException('Renewal invoice API submission is deferred. Record the external official invoice manually.');
       const latest = await tx.fawtaraSubmission.findFirst({
         where: { invoiceId: id },
         orderBy: { attemptNumber: 'desc' },
