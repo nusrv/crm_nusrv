@@ -28,7 +28,7 @@ const subscriptionInclude = {
 type EvaluatedSubscription = Prisma.SubscriptionGetPayload<{ include: typeof subscriptionInclude }>;
 type SubscriptionForCaseEnsure = Pick<
   EvaluatedSubscription,
-  'id' | 'startDate' | 'renewalDate' | 'billingFrequency' | 'renewalIntervalMonths'
+  'id' | 'customerId' | 'startDate' | 'renewalDate' | 'billingFrequency' | 'renewalIntervalMonths'
 >;
 
 const OVERDUE_ENROLLMENT_BATCH_SIZE = 500;
@@ -104,8 +104,8 @@ export class RenewalEngineService {
     ]);
     const configuredDays = [...reminderRules, ...notificationRules].map((rule) => rule.daysBeforeDue).filter((days) => days >= 0);
     const horizon = this.businessTime.addBusinessDays(asOf, configuredDays.length ? Math.max(...configuredDays) : 30);
-    const candidates = await this.prisma.$queryRaw<Array<{ id: string }>>`
-      SELECT s.id FROM subscriptions s
+    const candidates = await this.prisma.$queryRaw<Array<{ id: string; customerId: string }>>`
+      SELECT s.id, s.customer_id AS customerId FROM subscriptions s
       JOIN customers c ON c.id = s.customer_id
       WHERE s.status = 'ACTIVE' AND c.status = 'ACTIVE' AND s.renewal_date <= ${horizon}
       AND NOT EXISTS (
@@ -122,13 +122,15 @@ export class RenewalEngineService {
     for (const candidate of candidates.slice(0, RECONCILE_LIMIT)) {
       try {
         const created = await this.prisma.$transaction(async (tx) => {
+          const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM customers WHERE id = ${candidate.customerId} AND status = 'ACTIVE' FOR UPDATE`;
+          if (!parent.length) return false;
           const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id LEFT JOIN audit_events a ON a.subject_type = 'RenewalCycle'
             AND a.subject_id = CONCAT(s.id, ':', DATE_FORMAT(s.renewal_date, '%Y-%m-%d'))
-            AND a.event_key = 'renewal.case.deleted' WHERE s.id = ${candidate.id} AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' AND s.renewal_date <= ${horizon} AND a.id IS NULL FOR UPDATE`;
+            AND a.event_key = 'renewal.case.deleted' WHERE s.id = ${candidate.id} AND s.customer_id = ${candidate.customerId} AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' AND s.renewal_date <= ${horizon} AND a.id IS NULL FOR UPDATE`;
           if (!locked.length) return false;
           const subscription = await tx.subscription.findFirst({
             where: { id: candidate.id, status: SubscriptionStatus.ACTIVE, customer: { status: CustomerStatus.ACTIVE }, renewalDate: { lte: horizon } },
-            select: { id: true, startDate: true, renewalDate: true, billingFrequency: true, renewalIntervalMonths: true },
+            select: { id: true, customerId: true, startDate: true, renewalDate: true, billingFrequency: true, renewalIntervalMonths: true },
           });
           if (!subscription) return false;
           const existing = await tx.renewalCase.findUnique({
@@ -138,7 +140,7 @@ export class RenewalEngineService {
           if (existing) return false;
           await this.createCase(tx, subscription, options, asOf);
           return true;
-        });
+        }, { isolationLevel: 'ReadCommitted' });
         if (created) casesCreated += 1;
       } catch (error) {
         if (!this.isUniqueViolation(error)) throw error;
@@ -404,6 +406,7 @@ export class RenewalEngineService {
         },
         select: {
           id: true,
+          customerId: true,
           startDate: true,
           renewalDate: true,
           billingFrequency: true,
@@ -468,13 +471,15 @@ export class RenewalEngineService {
   ): Promise<{ id: string; created: boolean } | null> {
     try {
       return await this.prisma.$transaction(async tx => {
-        // Lock and validate the current cycle before creating any historical record.
+        // Customer-first order matches delete/edit/dispatch and manual reconciliation.
+        const parent = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM customers WHERE id = ${subscription.customerId} AND status = 'ACTIVE' FOR UPDATE`;
+        if (!parent.length) return null;
         const locked = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT s.id FROM subscriptions s JOIN customers c ON c.id = s.customer_id
           LEFT JOIN audit_events a ON a.subject_type = 'RenewalCycle'
             AND a.subject_id = CONCAT(s.id, ':', DATE_FORMAT(s.renewal_date, '%Y-%m-%d'))
             AND a.event_key = 'renewal.case.deleted'
-          WHERE s.id = ${subscription.id} AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' AND a.id IS NULL
+          WHERE s.id = ${subscription.id} AND s.customer_id = ${subscription.customerId} AND s.status = 'ACTIVE' AND c.status = 'ACTIVE' AND a.id IS NULL
           AND s.renewal_date = ${subscription.renewalDate} AND s.start_date = ${subscription.startDate}
           AND s.billing_frequency = ${subscription.billingFrequency}
           AND s.renewal_interval_months <=> ${subscription.renewalIntervalMonths}
@@ -482,7 +487,7 @@ export class RenewalEngineService {
         if (!locked.length) return null;
         const record = await this.createCase(tx, subscription, options, asOf);
         return { id: record.id, created: true };
-      });
+      }, { isolationLevel: 'ReadCommitted' });
     } catch (error) {
       if (!this.isUniqueViolation(error)) throw error;
       const existing = await this.prisma.renewalCase.findUniqueOrThrow({
