@@ -4,7 +4,7 @@ import type { ConfigService } from '@nestjs/config';
 import { toMariaDbDriverUrl } from '../src/database/mariadb-url';
 import { PrismaClient } from '../src/generated/prisma/client';
 import { SecretEncryptionService } from '../src/security/secret-encryption.service';
-import { renderProvisioningSummary, runMailProvisioning } from './provision-mail-configuration';
+import { guardedMailProvisioningClient, renderProvisioningSummary, runMailProvisioning } from './provision-mail-configuration';
 
 /**
  * Operator-only CLI entrypoint. All values (including every secret) come from environment
@@ -35,7 +35,7 @@ async function main(): Promise<void> {
 
   const prisma = new PrismaClient({ adapter: new PrismaMariaDb(toMariaDbDriverUrl(databaseUrl)) });
   try {
-    const result = await runMailProvisioning(process.env, { encryption, prisma, dryRun });
+    const result = await runMailProvisioning(process.env, { encryption, prisma: guardedMailProvisioningClient(prisma), dryRun });
     console.log(renderProvisioningSummary(result));
     if (!result.dryRun) {
       console.log('MailConfiguration provisioned successfully.');
